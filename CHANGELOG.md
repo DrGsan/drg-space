@@ -2,7 +2,7 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.4.0-rc.1] — 2026-11-27 — Sunrise and sunset clock
+## [5.4.0] — 2026-11-27 — Sunrise and sunset clock
 
 - Choose Sunrise and sunset in the dashboard clock to see when the sun rises and sets in your selected city and follow its progress through the day.
 

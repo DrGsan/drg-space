@@ -1,6 +1,6 @@
 # Updating DrG Space
 
-## 5.4.0-rc.1
+## 5.4.0
 
 Rebuild the app with `docker compose up -d --build --no-deps app`. The existing database schema and environment settings are compatible. To try the new clock face, open the clock widget settings, choose **Sunrise and sunset**, and select a city.
 
