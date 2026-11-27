@@ -44,7 +44,7 @@ This repository contains the server, web client and installable Web App.
 
 ## Quick start
 
-Use Python 3.14 to generate the configuration and Docker Compose v2 to run the application. Clone the repository URL supplied by your maintainer into `drg-space`, then:
+Use Python 3.15 to generate the configuration and Docker Compose v2 to run the application. Clone the repository URL supplied by your maintainer into `drg-space`, then:
 
 ```sh
 cd drg-space
@@ -71,7 +71,7 @@ Weather requests identify the deployment using PUBLIC_URL or the optional WEATHE
 
 ## Compatibility and dependencies
 
-Use Python 3.14 and Docker Compose v2 for installation; frontend development also requires Node.js 26. Existing deployments retain their Compose project name, overlay files, working `.env`, database schema, encryption keys and volumes. Follow [updates](docs/updates.md) when changing versions.
+Use Python 3.15 and Docker Compose v2 for installation; frontend development also requires Node.js 26. Existing deployments retain their Compose project name, overlay files, working `.env`, database schema, encryption keys and volumes. Follow [updates](docs/updates.md) when changing versions.
 
 ### Optional services
 
@@ -89,7 +89,7 @@ coturn and LiveKit serve different purposes. They are not required to run the wo
 
 ## Development and checks
 
-Use Node.js 26 and Python 3.14. Install dependencies into this project's own environment:
+Use Node.js 26 and Python 3.15. Install dependencies into this project's own environment:
 
 ```sh
 python3 -m venv .venv

@@ -28,9 +28,9 @@ jobs:
         run: python3 scripts/check-public-content.py
       - uses: actions/setup-python@v7.0.0
         with:
-          python-version: "3.14.10"
+          python-version: "3.15.2"
       - run: python -m venv .venv
-      - run: .venv/bin/python -m pip install --upgrade pip==26.2.1
+      - run: .venv/bin/python -m pip install --upgrade pip==26.3
       - run: .venv/bin/pip install -r requirements.lock.txt
       - run: .venv/bin/python -m pytest -q --durations=20 tests/test_storage_encryption.py tests/test_admin.py tests/test_personal_data.py tests/test_next_features.py
   test:
@@ -71,16 +71,16 @@ jobs:
         run: python3 scripts/check-public-content.py
       - uses: actions/setup-python@v7.0.0
         with:
-          python-version: "3.14.10"
+          python-version: "3.15.2"
       - uses: actions/setup-node@v7.1.0
         if: matrix.engine == 'postgres' && matrix.encryption == 'true'
         with:
-          node-version: "26.11.1"
+          node-version: "26.13.1"
           cache: npm
-      - run: npm install --global npm@12.2.0
+      - run: npm install --global npm@12.2.3
         if: matrix.engine == 'postgres' && matrix.encryption == 'true'
       - run: python -m venv .venv
-      - run: .venv/bin/python -m pip install --upgrade pip==26.2.1
+      - run: .venv/bin/python -m pip install --upgrade pip==26.3
       - run: .venv/bin/pip install -r requirements.lock.txt
       - run: npm ci
         if: matrix.engine == 'postgres' && matrix.encryption == 'true'
@@ -189,9 +189,9 @@ jobs:
         run: python3 scripts/check-public-content.py
       - uses: actions/setup-python@v7.0.0
         with:
-          python-version: "3.14.10"
+          python-version: "3.15.2"
       - run: python -m venv .venv
-      - run: .venv/bin/python -m pip install --upgrade pip==26.2.1
+      - run: .venv/bin/python -m pip install --upgrade pip==26.3
       - run: .venv/bin/pip install -r requirements.lock.txt
       - run: docker build --tag "$DRG_DOCKER_TEST_IMAGE" .
       - run: .venv/bin/python tests/docker_social_smoke.py

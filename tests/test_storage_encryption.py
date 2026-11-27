@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,23 @@ def seed(backend):
 def backup_service(backend):
     key=Fernet.generate_key()
     return Backups(backend.connection,backend.root,Fernet(key),key.decode(),lambda:123)
+
+
+def test_plain_wal_uses_bundled_engine_and_remains_standard_sqlite(databases):
+    import sqlcipher3
+
+    backend = databases('sqlite', encrypted=False)
+    seed(backend)
+    with backend.connection() as conn:
+        assert conn.execute('SELECT sqlite_version()').fetchone()[0] == sqlcipher3.sqlite_version
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+
+    with closing(sqlite3.connect(backend.path)) as standard, standard:
+        assert standard.execute('SELECT title FROM notes').fetchone()[0] == 'PRIVATE_TITLE_MARKER'
+        standard.execute('UPDATE notes SET title=?', ('Edited with standard SQLite',))
+    backend.initialize(create=False)
+    with backend.connection() as conn:
+        assert conn.execute('SELECT title FROM notes').fetchone()[0] == 'Edited with standard SQLite'
 
 
 def test_aead_uses_fresh_nonces_and_authenticates_columns_and_file_ids():

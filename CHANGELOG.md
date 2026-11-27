@@ -2,6 +2,13 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.3.6-rc.1] — 2026-11-27 — SQLite storage and Python update
+
+- SQLite installations now use the updated database engine with or without encryption. It fixes a rare write-ahead log corruption issue.
+- The server now runs on Python 3.15.2.
+
+- **Installation:** Rebuild the app using the current Compose configuration and data volumes.
+
 ## [5.3.5] — 2026-11-27 — Python runtime update
 
 - The server image now uses Python 3.14.10 and the updated Debian 13.8 base packages.
