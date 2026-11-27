@@ -1,7 +1,7 @@
 {
-  "release5_3_6_rc_1Title": "SQLite storage and Python update",
-  "release5_3_6_rc_1Change1": "SQLite installations now use the updated database engine with or without encryption. It fixes a rare write-ahead log corruption issue.",
-  "release5_3_6_rc_1Change2": "The server now runs on Python 3.15.2.",
+  "release5_3_6Title": "SQLite storage and Python update",
+  "release5_3_6Change1": "SQLite installations now use the updated database engine with or without encryption. It fixes a rare write-ahead log corruption issue.",
+  "release5_3_6Change2": "The server now runs on Python 3.15.2.",
   "release5_3_5Title": "Python runtime update",
   "release5_3_5Change1": "The server image now uses Python 3.14.10 and the updated Debian 13.8 base packages.",
   "release5_3_4Title": "Security incidents and session recovery",
