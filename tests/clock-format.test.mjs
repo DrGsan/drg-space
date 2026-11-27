@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {clockDefaults,clockTimezone,clockCity,clockParts,clockTime,clockDate,clockOffset,clockAngles,clockPeriod,clockCities,clockCapacity,clockTheme,clockThemes} from '../web/modules/dashboard/widgets/clock-format.js';
+import {clockDefaults,clockTimezone,clockCity,clockParts,clockTime,clockDate,clockOffset,clockAngles,clockPeriod,clockCities,clockCapacity,clockTheme,clockThemes,clockRegionCity} from '../web/modules/dashboard/widgets/clock-format.js';
 
 test('world clock capacity keeps configured cities intact and preserves legacy single clocks',()=>{
  const cities=[{timezone:'local',label:'Home'},{timezone:'Asia/Vladivostok'},{timezone:'UTC'},{timezone:'Europe/Paris'}],config={...clockDefaults,cities};
@@ -8,6 +8,27 @@ test('world clock capacity keeps configured cities intact and preserves legacy s
  assert.deepEqual(clockCities({timezone:'Europe/Moscow',label:'MSK'}),[{timezone:'Europe/Moscow',label:'MSK'}]);
  assert.equal(clockThemes('analog').length,6);assert.equal(clockThemes('digital').length,6);
  assert.equal(clockTheme('digital','roman'),'classic');assert.equal(clockTheme('analog','flip'),'classic');assert.equal(clockTheme('digital','station'),'station');
+});
+
+test('solar city coordinates follow the chosen place, including cities in the same timezone',()=>{
+ assert.equal(clockTheme('solar','flip'),'flip');
+ assert.equal(clockTheme('solar','roman'),'roman');
+ assert.equal(clockTheme('solar','invalid" >'),'classic');
+ const beijing=clockRegionCity('Asia/Shanghai');
+ assert.equal(beijing.latitude,39.9075);
+ assert.equal(beijing.longitude,116.39723);
+ const shanghai={timezone:'Asia/Shanghai',label:'Shanghai',latitude:31.22222,longitude:121.45806};
+ const equator={timezone:'UTC',label:'Equator',latitude:0,longitude:0};
+ assert.deepEqual(clockCities({...clockDefaults,...shanghai,mode:'solar'}),[shanghai]);
+ assert.deepEqual(clockCities({cities:[shanghai,beijing,equator]}),[shanghai,beijing,equator]);
+ for(const city of [clockRegionCity('local'),clockRegionCity('UTC'),{timezone:'Europe/Moscow',label:''},
+                    {timezone:'Europe/Moscow',label:'Казань'},{timezone:'Asia/Shanghai',label:'Работа'}]){
+   assert.deepEqual(clockCities(city),[city]);
+   assert.equal(city.latitude,undefined);
+ }
+ for(const label of ['Пекин','Beijing']){
+   assert.deepEqual(clockCities({timezone:'Asia/Shanghai',label}),[{...beijing,label}]);
+ }
 });
 
 test('automatic clocks follow the device for time, date and offset without changing explicit cities',()=>{

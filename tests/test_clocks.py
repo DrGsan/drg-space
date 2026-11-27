@@ -61,6 +61,36 @@ def test_invalid_world_clocks_preserve_existing_layout(bad):
     assert c.get('/api/dashboard/layout').json()==old
 
 
+def test_solar_coordinates_are_optional_pairs_and_follow_the_primary_city():
+    from pydantic import ValidationError
+
+    old = ClockConfig(timezone='Europe/Moscow', label='Дом').model_dump()
+    assert 'latitude' not in old and 'longitude' not in old
+    assert 'latitude' not in ClockConfig(mode='solar', timezone='local').model_dump()
+    for coordinates in ({'latitude': 50}, {'longitude': 50}, {'latitude': 91, 'longitude': 0},
+                        {'latitude': 0, 'longitude': -181}, {'latitude': True, 'longitude': 2}):
+        with pytest.raises(ValidationError):
+            ClockConfig(mode='solar', **coordinates)
+        with pytest.raises(ValidationError):
+            ClockConfig(mode='solar', cities=[coordinates])
+
+    cities = [{'timezone': 'Africa/Accra', 'label': 'Home', 'city_name': 'Accra', 'latitude': 5.55, 'longitude': 0},
+              {'timezone': 'Pacific/Tarawa', 'label': 'Остров'}]
+    c, _, _ = owner()
+    layout = add(c, 'clock', {'mode': 'solar', 'cities': cities}, 'solar_clock')
+    options = next(item['config'] for item in layout['instances'] if item['id'] == 'solar_clock')
+    assert options['cities'] == cities
+    assert options['city_name'] == 'Accra' and options['label'] == 'Home'
+    assert options['latitude'] == 5.55 and options['longitude'] == 0
+    options['cities'].reverse()
+    assert c.put('/api/dashboard/layout', json=layout).status_code == 200
+    saved = c.get('/api/dashboard/layout').json()
+    primary = next(item['config'] for item in saved['instances'] if item['id'] == 'solar_clock')
+    assert primary['mode'] == 'solar' and primary['timezone'] == 'Pacific/Tarawa'
+    assert primary['cities'] == cities[::-1]
+    assert 'latitude' not in primary and 'longitude' not in primary and 'city_name' not in primary
+
+
 def test_world_clock_cities_survive_size_change_backup_and_old_single_layout():
     c,_,_=owner();enable(c,'clock')
     cities=[{'timezone':zone,'label':label} for zone,label in [('local','Home'),('Asia/Vladivostok','VL'),('America/New_York','NY'),('Australia/Lord_Howe','Island')]]

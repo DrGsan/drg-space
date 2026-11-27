@@ -1,4 +1,4 @@
-import {tText,locale} from "../../../core/i18n.js";
+import {tText,locale,languages} from "../../../core/i18n.js";
 import {widgetSize} from '../sizes.js';
 export const clockDefaults = Object.freeze({
   mode:'analog', timezone:'local', label:'', theme:'classic',
@@ -6,22 +6,78 @@ export const clockDefaults = Object.freeze({
   date_format:'dd.mm.yyyy', date_template:'DD.MM.YYYY',
   cities:[],
 });
+export function clockModeTitle(mode) {
+  if (mode === 'solar') return tText('dashboard:clockSolar');
+  return mode === 'digital' ? tText('dashboard:digital') : tText('dashboard:analog');
+}
 export const clockThemes=mode=>mode==='digital'?['classic','minimal','station','segments','flip','accent']:['classic','minimal','station','roman','orbit','bold'];
-export const clockTheme=(mode,theme)=>clockThemes(mode).includes(theme)?theme:'classic';
+export function clockTheme(mode, theme) {
+  if (mode === 'solar' && clockThemes('digital').includes(theme)) return theme;
+  return clockThemes(mode).includes(theme) ? theme : 'classic';
+}
 export const clockCapacity=size=>({'1x1':1,'2x1':2,'1x2':2,'2x2':4}[widgetSize(size)]||1);
-export const clockCities=config=>config.cities?.length?config.cities.slice(0,4):[{timezone:config.timezone||'local',label:config.label||''}];
-export const clockRegions = [
-  ['local',tText("dashboard:deviceTimeZone")],
-  ['UTC','UTC'],['Europe/Kaliningrad',tText("dashboard:kaliningrad")],['Europe/Moscow',tText("dashboard:moscow")],
-  ['Europe/Samara',tText("dashboard:samara")],['Asia/Yekaterinburg',tText("dashboard:yekaterinburg")],['Asia/Omsk',tText("dashboard:omsk")],
-  ['Asia/Novosibirsk',tText("dashboard:novosibirsk")],['Asia/Krasnoyarsk',tText("dashboard:krasnoyarsk")],
-  ['Asia/Irkutsk',tText("dashboard:irkutsk")],['Asia/Yakutsk',tText("dashboard:yakutsk")],['Asia/Vladivostok',tText("dashboard:vladivostok")],
-  ['Asia/Magadan',tText("dashboard:magadan")],['Asia/Kamchatka',tText("dashboard:petropavlovskKamchatsky")],
-  ['Europe/London',tText("dashboard:london")],['Europe/Paris',tText("dashboard:paris")],['Europe/Berlin',tText("dashboard:berlin")],
-  ['America/New_York',tText("dashboard:newYork")],['America/Chicago',tText("dashboard:chicago")],['America/Los_Angeles',tText("dashboard:losAngeles")],
-  ['Asia/Dubai',tText("dashboard:dubai")],['Asia/Kolkata',tText("dashboard:calcutta")],['Asia/Shanghai',tText("dashboard:beijing")],
-  ['Asia/Tokyo',tText("dashboard:tokyo")],['Asia/Singapore',tText("dashboard:singapore")],['Australia/Sydney',tText("dashboard:sydney")],['Pacific/Auckland',tText("dashboard:auckland")],
+// Coordinates of the named presets (bundled GeoNames city reference).
+// In particular, the Asia/Shanghai option represents Beijing.
+const regionPresets = [
+  ['local', 'dashboard:deviceTimeZone'],
+  ['UTC', null],
+  ['Europe/Kaliningrad', 'dashboard:kaliningrad', 54.70639, 20.51102],
+  ['Europe/Moscow', 'dashboard:moscow', 55.75204, 37.61781],
+  ['Europe/Samara', 'dashboard:samara', 53.20767, 50.13553],
+  ['Asia/Yekaterinburg', 'dashboard:yekaterinburg', 56.85733, 60.61529],
+  ['Asia/Omsk', 'dashboard:omsk', 54.99244, 73.36859],
+  ['Asia/Novosibirsk', 'dashboard:novosibirsk', 55.02259, 82.93175],
+  ['Asia/Krasnoyarsk', 'dashboard:krasnoyarsk', 56.03742, 92.93136],
+  ['Asia/Irkutsk', 'dashboard:irkutsk', 52.29566, 104.29076],
+  ['Asia/Yakutsk', 'dashboard:yakutsk', 62.03114, 129.72288],
+  ['Asia/Vladivostok', 'dashboard:vladivostok', 43.10562, 131.87353],
+  ['Asia/Magadan', 'dashboard:magadan', 59.56274, 150.80211],
+  ['Asia/Kamchatka', 'dashboard:petropavlovskKamchatsky', 53.06393, 158.62751],
+  ['Europe/London', 'dashboard:london', 51.50853, -0.12574],
+  ['Europe/Paris', 'dashboard:paris', 48.85341, 2.3488],
+  ['Europe/Berlin', 'dashboard:berlin', 52.52437, 13.41053],
+  ['America/New_York', 'dashboard:newYork', 40.71427, -74.00597],
+  ['America/Chicago', 'dashboard:chicago', 41.85003, -87.65005],
+  ['America/Los_Angeles', 'dashboard:losAngeles', 34.05223, -118.24368],
+  ['Asia/Dubai', 'dashboard:dubai', 25.07725, 55.30927],
+  ['Asia/Kolkata', 'dashboard:calcutta', 22.56263, 88.36304],
+  ['Asia/Shanghai', 'dashboard:beijing', 39.9075, 116.39723],
+  ['Asia/Tokyo', 'dashboard:tokyo', 35.6895, 139.69171],
+  ['Asia/Singapore', 'dashboard:singapore', 1.28967, 103.85007],
+  ['Australia/Sydney', 'dashboard:sydney', -33.86785, 151.20732],
+  ['Pacific/Auckland', 'dashboard:auckland', -36.84853, 174.76349],
 ];
+export const clockRegions = regionPresets.map(([zone, key]) => [zone, key ? tText(key) : 'UTC']);
+
+export function clockRegionCity(timezone) {
+  const preset = regionPresets.find(([zone]) => zone === timezone);
+  const city = {timezone, label: ''};
+  if (preset?.length === 4) {
+    city.latitude = preset[2];
+    city.longitude = preset[3];
+  }
+  return city;
+}
+
+export function clockCities(config) {
+  const cities = config.cities?.length ? config.cities.slice(0, 4) : [config];
+  return cities.map(({timezone = 'local', label = '', city_name, latitude, longitude}) => {
+    if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+      return city_name ? {timezone, label, city_name, latitude, longitude} : {timezone, label, latitude, longitude};
+    }
+    // Old search results kept the city name and zone but discarded coordinates.
+    // Only recover a matching named preset. A timezone alone is ambiguous.
+    if (label) {
+      const preset = regionPresets.find(([zone]) => zone === timezone);
+      if (preset?.length === 4 && Object.keys(languages).some(lng =>
+        tText(preset[1], {lng}).toLowerCase() === label.trim().toLowerCase())) {
+        return {...clockRegionCity(timezone), label};
+      }
+    }
+    return {timezone, label};
+  });
+}
+
 export function clockTimezone(timeZone='local'){
   return timeZone==='local'?(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'):timeZone;
 }

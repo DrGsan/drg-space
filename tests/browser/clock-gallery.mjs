@@ -3,6 +3,7 @@ import {spawn} from 'node:child_process';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {createHmac} from 'node:crypto';
+import {solarClockFlow} from './clock-solar-flow.js';
 const dir=await mkdtemp(tmpdir()+'/drg34-before-'),origin='http://127.0.0.1:8084';
 const server=spawn('.venv/bin/python',['-m','gunicorn','--no-control-socket','--config','gunicorn.conf.py','--bind','127.0.0.1:8084','tests.browser_app:app'],{env:{...process.env,DATA_DIR:dir,DATABASE_URL:'',FILE_STORAGE:'local',REDIS_URL:'',DATA_ENCRYPTION_ENABLED:'true',DATA_ENCRYPTION_KEY:'dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGU=',APP_SECRET:'drg34-only-isolated-capture-'.repeat(3),SETUP_TOKEN:'browser-test-setup-key',PUBLIC_URL:origin,FAMILY_PHOTO_URL:'',CALL_STUN_URLS:'',CALL_TURN_URLS:''},stdio:['ignore','ignore','pipe']});
 let logs='',browser;server.stderr.on('data',x=>logs=(logs+x).slice(-3000));const exited=new Promise(r=>server.once('exit',r));
@@ -15,7 +16,22 @@ try{
  await api('/2fa/confirm',{code:String((hash.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0')});csrf=(await api('/2fa/activate',{saved_recovery_codes:true})).csrf;
  await api('/appearance',{theme:'ocean',style:'glass',mode:'light',wallpaper:'mountains',seasonal:'off'},'PUT');
  const layout=await api('/dashboard/layout',undefined,'GET');await api('/dashboard/layout',{version:layout.version,instances:[{id:'review_clock',module_id:'clock',size:'1x1',config:{timezone:'Europe/Moscow',label:'Москва'}}]},'PUT');
- const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('response',async r=>{if(r.url().includes('/api/dashboard/layout')&&r.status()>=400)console.log('layout error',r.status(),await r.text());});await page.goto('/');await expect(page.locator('#widget-grid>.widget-ready')).toHaveCount(1);
+ const page=await context.newPage(),errors=[];
+ let navigating=false;
+ const reload=async()=>{
+   await page.waitForLoadState('networkidle');
+   navigating=true;
+   try{await page.reload();}finally{navigating=false;}
+ };
+ page.on('pageerror',error=>{
+   // WebKit reports cancelled background fetches as resource-policy errors
+   // while unloading the old page. Keep all exceptions on the active page.
+   const cancelledPoll=navigating&&process.env.DRG_BROWSER_ENGINE==='webkit'
+     &&error.name==='Fetch API cannot load http'&&error.stack?.includes(origin+'/api/')
+     &&/\/api\/(?:presence|calls\/(?:current|config))(?:\?[^ ]*)? due to access control checks\.$/.test(error.message);
+   if(!cancelledPoll)errors.push(error.message);
+ });
+ page.on('response',async r=>{if(r.url().includes('/api/dashboard/layout')&&r.status()>=400)console.log('layout error',r.status(),await r.text());});await page.goto('/');await expect(page.locator('#widget-grid>.widget-ready')).toHaveCount(1);
  const widget=page.locator('[data-widget-id=review_clock]');await page.locator('#customize-dashboard').click();await page.locator('[data-configure="0"]').click();const dialog=page.getByRole('dialog').last();
  const preview=dialog.locator('[data-clock-preview]');await expect(preview).toBeVisible();
  await expect(dialog.locator('[data-clock-theme]')).toHaveCount(6);
@@ -31,9 +47,10 @@ try{
  await dialog.locator('[name=size]').selectOption('1x1');await expect(preview.locator('.clock-widget')).toHaveCount(1);await expect(dialog.locator('[data-clock-capacity]')).toContainText('1 из 4');
  await dialog.locator('[name=size]').selectOption('2x2');await expect(preview.locator('.clock-widget')).toHaveCount(4);
  await dialog.getByRole('button',{name:'Сохранить виджет',exact:true}).click();await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await expect(widget.locator('.clock-widget')).toHaveCount(4);
- await page.reload();await expect(widget.locator('.clock-widget')).toHaveCount(4);const saved=await api('/dashboard/layout',undefined,'GET');expect(saved.instances[0].config.cities.map(c=>c.timezone)).toEqual(['Europe/Moscow','Asia/Vladivostok','Europe/Paris','Asia/Tokyo']);
+ await reload();await expect(widget.locator('.clock-widget')).toHaveCount(4);const saved=await api('/dashboard/layout',undefined,'GET');expect(saved.instances[0].config.cities.map(c=>c.timezone)).toEqual(['Europe/Moscow','Asia/Vladivostok','Europe/Paris','Asia/Tokyo']);
  await expect(widget.locator('[data-widget-body]')).toHaveCSS('opacity','1');await widget.screenshot({path:'artifacts/drg-34/after-web-world.png'});
  await page.locator('#customize-dashboard').click();await page.locator('[data-configure="0"]').click();const next=page.getByRole('dialog').last();await next.locator('[data-clock-mode=analog]').click();await next.locator('[data-clock-theme=roman]').click();await next.getByRole('button',{name:'Закрыть',exact:true}).click();expect(await api('/dashboard/layout',undefined,'GET')).toEqual(saved);await page.getByRole('dialog').last().getByRole('button',{name:'Закрыть',exact:true}).click();
  for(const width of [390,320]){await page.setViewportSize({width,height:844});await page.locator('#customize-dashboard').click();await page.locator('[data-configure="0"]').click();const d=page.getByRole('dialog').last();await expect(d.locator('[data-clock-preview]')).toBeVisible();await d.locator('[name=clock_world]').uncheck();await d.locator('[name=size]').selectOption('1x1');await d.locator('[data-clock-theme=classic]').click();await d.evaluate(el=>el.scrollTop=0);await d.screenshot({path:`artifacts/drg-34/after-webapp-${width}.png`});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await d.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('dialog').last().getByRole('button',{name:'Закрыть',exact:true}).click();}
- expect(errors).toEqual([]);console.log('Clock gallery passed: both modes/six faces, visible live preview, no writes before save, four cities/save/reload, shrink retains cities, cancel, 390/320 layouts.');
+ await solarClockFlow(page,api,reload);
+ expect(errors).toEqual([]);console.log('Clock gallery passed: analog/digital faces, solar events and marker, city selection, persistence, themes and mobile layouts.');
 }finally{await browser?.close();server.kill('SIGTERM');await Promise.race([exited,new Promise(r=>setTimeout(r,5000))]);if(server.exitCode===null){server.kill('SIGKILL');await exited;}await rm(dir,{recursive:true,force:true});}
