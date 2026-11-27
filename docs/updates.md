@@ -1,6 +1,6 @@
 # Updating DrG Space
 
-## 5.3.6-rc.1
+## 5.3.6
 
 Rebuild the app with the existing Compose files, database and encryption key. The image includes Python 3.15.2 and the updated SQLCipher engine. Existing SQLite databases open in place. No schema migration or environment change is required.
 
