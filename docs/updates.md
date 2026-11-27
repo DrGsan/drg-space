@@ -1,5 +1,13 @@
 # Updating DrG Space
 
+## 5.3.6
+
+Rebuild the app with the existing Compose files, database and encryption key. The image includes Python 3.15.2 and the updated SQLCipher engine. Existing SQLite databases open in place. No schema migration or environment change is required.
+
+```sh
+docker compose up -d --build --no-deps app
+```
+
 ## 5.3.5
 
 Rebuild the app with your existing Compose files and volumes. The Python 3.14.10 runtime image includes Debian 13.8 packages. Host operating system updates are managed separately.

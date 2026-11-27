@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Docker Engine with Compose v2; Python 3.14 for the configuration generator.
+- Docker Engine with Compose v2; Python 3.15 for the configuration generator.
 - Persistent local storage for the application data volume.
 - A domain and HTTPS reverse proxy when exposing the service outside localhost.
 

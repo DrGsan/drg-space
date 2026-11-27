@@ -433,14 +433,14 @@ class Database:
 
     def _connect(self):
         if self.kind == 'sqlite':
+            # Use the bundled SQLite engine for WAL files in both storage modes.
+            # Opening without a key preserves standard SQLite interoperability.
+            import sqlcipher3
+            connection = sqlcipher3.connect(self.path, timeout=10)
+            connection.row_factory = sqlcipher3.Row
             if self.cipher.enabled:
-                import sqlcipher3
-                connection = sqlcipher3.connect(self.path, timeout=10)
-                connection.row_factory = sqlcipher3.Row
                 connection.execute("PRAGMA key=\"x'" + self.cipher.sqlite_key.hex() + "'\"")
                 connection.execute('PRAGMA cipher_memory_security=ON')
-            else:
-                connection = sqlite3.connect(self.path, timeout=10); connection.row_factory = sqlite3.Row
             try:
                 connection.execute('SELECT COUNT(*) FROM sqlite_master').fetchone()
                 connection.execute('PRAGMA foreign_keys=ON'); connection.execute('PRAGMA temp_store=MEMORY')

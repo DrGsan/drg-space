@@ -42,5 +42,5 @@
   "allowScripts": {
     "esbuild@0.28.2": true
   },
-  "packageManager": "npm@12.2.0"
+  "packageManager": "npm@12.2.3"
 }

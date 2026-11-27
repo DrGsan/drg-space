@@ -1,20 +1,23 @@
 # syntax=docker/dockerfile:1
-FROM node:26.11.1-alpine AS frontend
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend
 WORKDIR /build
 COPY package.json package-lock.json build.mjs ./
 RUN --mount=type=secret,id=proxy_ca \
-    if [ -s /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; npm install --global npm@12.2.0 --no-audit --no-fund && npm ci --no-audit --no-fund
+    if [ -s /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; npm install --global npm@12.2.3 --no-audit --no-fund && npm ci --no-audit --no-fund
 COPY scripts/i18n-check.mjs scripts/dependency-notices.mjs ./scripts/
 COPY web ./web
 COPY locales ./locales
 COPY app ./app
 COPY VERSION CHANGELOG.md ./
 RUN npm run build
-FROM python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
+FROM python:3.15.2-slim-trixie@sha256:63bb298d2b7b88f176f51b5189f54ce6535c997682ea70885d2132f5d473a8a5
 WORKDIR /app
+RUN apt-get update -o APT::Update::Error-Mode=any \
+    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 login.defs passwd \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.lock.txt ./
 RUN --mount=type=secret,id=system_ca \
-    if [ -s /run/secrets/system_ca ]; then export PIP_CERT=/run/secrets/system_ca; fi; pip install --no-cache-dir --upgrade pip==26.2.1 && pip install --no-cache-dir -r requirements.lock.txt && useradd --uid 10001 --create-home appuser && mkdir /data && chown appuser /data
+    if [ -s /run/secrets/system_ca ]; then export PIP_CERT=/run/secrets/system_ca; fi; pip install --no-cache-dir --upgrade pip==26.3 && pip install --no-cache-dir -r requirements.lock.txt && useradd --uid 10001 --create-home appuser && mkdir /data && chown appuser /data
 COPY --chown=appuser:appuser app ./app
 COPY --chown=appuser:appuser locales ./locales
 COPY --chown=appuser:appuser VERSION CHANGELOG.md LICENSE NOTICE ./
