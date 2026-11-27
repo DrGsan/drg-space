@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.4.0-rc.1
+
+Rebuild the app with `docker compose up -d --build --no-deps app`. The existing database schema and environment settings are compatible. To try the new clock face, open the clock widget settings, choose **Sunrise and sunset**, and select a city.
+
 ## 5.3.6
 
 Rebuild the app with the existing Compose files, database and encryption key. The image includes Python 3.15.2 and the updated SQLCipher engine. Existing SQLite databases open in place. No schema migration or environment change is required.

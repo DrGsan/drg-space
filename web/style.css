@@ -2606,6 +2606,123 @@ p {
 .clock-settings-modal [data-widget-form]>button.primary{position:sticky;bottom:0;z-index:3;box-shadow:0 0 0 10px var(--white)}
 .clock-collection .clock-label,.clock-collection .clock-date{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 
+/* Each city keeps its own sunrise, horizon and local date in world-clock grids. */
+.clock-collection .clock-solar {
+  --solar-arc: #8d6449;
+  --solar-sun: #efaf54;
+  --solar-tint: rgba(199, 140, 77, .09);
+  container: solar / size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 5px;
+  text-align: start;
+}
+[data-scheme="dark"] .clock-solar {
+  --solar-arc: #d0a780;
+  --solar-sun: #ffcb7f;
+  --solar-tint: rgba(206, 152, 92, .08);
+}
+.solar-face {
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 0;
+  padding: clamp(2px, 3cqh, 14px) 0;
+}
+.solar-rise, .solar-set { padding-inline: clamp(3px, 3cqw, 14px); }
+.solar-rise > span {
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  font-size: clamp(10px, 5cqw, 14px);
+  font-weight: 650;
+  text-transform: uppercase;
+  line-height: 1.25;
+  letter-spacing: .045em;
+}
+.solar-rise svg {
+  width: 1.2em;
+  height: 1.2em;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.6;
+}
+.solar-rise time, .solar-set time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solar-rise time {
+  display: block;
+  font-size: clamp(23px, min(16cqw, 24cqh), 72px);
+  line-height: 1.08;
+  letter-spacing: -.045em;
+  font-weight: 600;
+}
+.solar-set { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .4em; line-height: 1.25; font-size: clamp(11px, 5.8cqw, 18px); }
+.solar-set time { font-weight: 650; }
+.solar-chart { position: relative; width: 100%; height: 100%; max-height: 170px; min-height: 0; }
+.solar-chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.solar-fill { fill: var(--solar-tint); }
+.solar-arc, .solar-horizon { fill: none; vector-effect: non-scaling-stroke; }
+.solar-arc { stroke: var(--solar-arc); stroke-width: 2; stroke-linejoin: round; }
+.solar-horizon { stroke: var(--muted); stroke-width: 1; opacity: .65; }
+.solar-marker {
+  position: absolute;
+  width: clamp(7px, 3.7cqw, 12px);
+  aspect-ratio: 1;
+  border: 1.5px solid var(--solar-arc);
+  border-radius: 50%;
+  background: var(--solar-sun);
+  transform: translate(-50%, -50%);
+}
+.clock-solar[data-solar-state="night"] .solar-marker { background: var(--white); border-color: var(--text); }
+.clock-solar .solar-status {
+  grid-row: 1 / -1;
+  font-size: clamp(12px, 7cqw, 22px);
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+}
+.clock-solar:is([data-solar-state="polar-day"], [data-solar-state="polar-night"], [data-solar-state="unavailable"]) .solar-face > :not(.solar-status) { display: none; }
+.clock-collection .clock-solar .clock-details {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: baseline;
+  align-content: end;
+  gap: 2px 7px;
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+  padding-inline: clamp(3px, 3cqw, 14px);
+}
+.clock-collection .clock-solar .clock-label { flex: 0 1 auto; font-size: 12px; }
+.clock-solar .clock-region > :empty { display: none; }
+@container solar (max-height: 130px) {
+  .solar-face { padding-block: 0; }
+  .solar-rise > span { font-size: 9px; }
+  .solar-rise time { font-size: clamp(16px, 14cqw, 24px); }
+  .solar-set { font-size: 10px; }
+  .clock-solar .clock-details :is(.clock-label, .clock-date, .clock-region) { font-size: 10px; line-height: 1.1; }
+}
+@container solar (max-height: 102px) {
+  .solar-face { grid-template-columns: auto minmax(18px, 1fr); grid-template-rows: auto auto; align-content: center; gap: 1px 4px; padding: 0; }
+  .solar-rise { padding-inline: 2px; }
+  .solar-rise > span { font-size: 10px; }
+  .solar-rise time { font-size: clamp(14px, min(15cqw, 20cqh), 22px); }
+  .solar-chart { grid-column: 2; grid-row: 1; height: 100%; }
+  .solar-set { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; padding-inline: 2px; gap: .25em; font-size: 10px; }
+  .solar-status { grid-column: 1 / -1; }
+  .clock-collection .clock-solar .clock-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 3px; padding-inline: 2px; }
+  .clock-collection .clock-solar :is(.clock-label, .clock-region, .clock-date) { font-size: 10px; line-height: 1.1; }
+  .clock-collection .clock-solar :is(.clock-label, .clock-date) { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clock-solar .clock-date { grid-column: 1 / -1; }
+}
+
 /* Small note status badges share the cover without moving the title/icon. */
 .page-cover-wrap{position:relative}.note-status-badges{display:flex;flex-wrap:wrap;gap:7px;margin-left:auto;position:relative;z-index:8}.note-status-badges.on-cover{position:absolute;top:12px;right:12px;max-width:calc(100% - 24px)}
 details.note-status-chip{position:static;display:block;margin:0;padding:0;border:0;background:none;font-size:12px;text-align:left}

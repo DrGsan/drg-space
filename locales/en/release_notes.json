@@ -1,4 +1,6 @@
 {
+  "release5_4_0_rc_1Title": "Sunrise and sunset clock",
+  "release5_4_0_rc_1Change1": "Choose Sunrise and sunset in the dashboard clock to see when the sun rises and sets in your selected city and follow its progress through the day.",
   "release5_3_6Title": "SQLite storage and Python update",
   "release5_3_6Change1": "SQLite installations now use the updated database engine with or without encryption. It fixes a rare write-ahead log corruption issue.",
   "release5_3_6Change2": "The server now runs on Python 3.15.2.",

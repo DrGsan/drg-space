@@ -14,7 +14,7 @@ function totp(secret){
   return String((hash.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0');
 }
 const origin='http://127.0.0.1:8031',directory=await mkdtemp(tmpdir()+'/drg-clock-timezone-');
-const server=spawn(process.env.DRG_PYTHON||'.venv/bin/python',['-m','gunicorn','--config','gunicorn.conf.py','--bind','127.0.0.1:8031','tests.browser_app:app'],{env:{...process.env,DATA_DIR:directory,DATABASE_URL:'',DATA_ENCRYPTION_ENABLED:'true',DATA_ENCRYPTION_KEY:'dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGU=',APP_SECRET:'isolated-clock-timezone-secret-'.repeat(3),SETUP_TOKEN:'browser-test-setup-key',PUBLIC_URL:origin,CALL_STUN_URLS:'',CALL_TURN_URLS:''},stdio:['ignore','ignore','pipe']});
+const server=spawn(process.env.DRG_PYTHON||'.venv/bin/python',['-m','gunicorn','--no-control-socket','--config','gunicorn.conf.py','--bind','127.0.0.1:8031','tests.browser_app:app'],{env:{...process.env,DATA_DIR:directory,DATABASE_URL:'',DATA_ENCRYPTION_ENABLED:'true',DATA_ENCRYPTION_KEY:'dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGU=',APP_SECRET:'isolated-clock-timezone-secret-'.repeat(3),SETUP_TOKEN:'browser-test-setup-key',PUBLIC_URL:origin,CALL_STUN_URLS:'',CALL_TURN_URLS:''},stdio:['ignore','ignore','pipe']});
 let output='',browser;server.stderr.on('data',data=>output=(output+data).slice(-4000));
 try{
   let ready=false;
@@ -43,12 +43,13 @@ try{
     return ctx;
   }
   const reloadWhenSettled=page=>{
-    const requests=new Set(),tracked=request=>['/api/presence','/api/calls/config'].includes(new URL(request.url()).pathname);
+    const requests=new Set(),tracked=request=>['xhr','fetch'].includes(request.resourceType()) && new URL(request.url()).pathname.startsWith('/api/');
     page.on('request',request=>{if(tracked(request))requests.add(request);});
     page.on('requestfinished',request=>requests.delete(request));page.on('requestfailed',request=>requests.delete(request));
     return async()=>{
       await expect.poll(()=>page.locator('[data-widget-id=home_clock] [data-widget-body]').evaluate(el=>Number(getComputedStyle(el).opacity))).toBe(1);
-      await expect.poll(()=>requests.size).toBe(0);
+      await page.waitForLoadState('networkidle');
+      await expect.poll(()=>Array.from(requests,request=>new URL(request.url()).pathname),{timeout:15000}).toEqual([]);
       await page.evaluate(()=>new Promise(requestAnimationFrame));
       await page.reload();
     };
@@ -89,8 +90,33 @@ try{
   await expect(clock.locator('.clock-digits')).toHaveAttribute('aria-label',new RegExp(' · 15:34:56$'));
   await reloadNY();await expect(nyClock.locator('.clock-region')).toContainText('МоскваUTC+03:00');
   await expect(nyClock.locator('.clock-digits')).toHaveAttribute('aria-label',new RegExp(' · 05:34:56$'));
+  // Older layouts only carried the zone and a user-entered caption.
+  const legacy=await (await vlad.request.get('/api/dashboard/layout')).json();
+  const old=legacy.instances.find(w=>w.id==='home_clock').config;
+  delete old.latitude;delete old.longitude;delete old.city_name;
+  old.label='Дом';
+  const me=await (await vlad.request.get('/api/me')).json();
+  const stored=await vlad.request.put('/api/dashboard/layout',{data:legacy,headers:{Origin:origin,'X-CSRF-Token':me.csrf}});
+  expect(stored.ok()).toBeTruthy();
+  await reload();
+  await unlockDashboard(page);await clock.getByRole('button',{name:/Настроить виджет/}).click();
+  const region=dialog.getByLabel('Регион часов');
+  await expect(region).toHaveValue('Europe/Moscow');
+  await dialog.locator('[data-clock-mode=solar]').click();
+  await expect(region).toHaveValue('custom');
+  await expect(dialog.locator('.clock-preview .clock-solar')).toHaveAttribute('data-solar-state','unavailable');
+  await dialog.locator('[data-clock-mode=analog]').click();
+  await expect(region).toHaveValue('Europe/Moscow');
+  await dialog.locator('[data-clock-mode=solar]').click();
+  await region.selectOption('Europe/Paris');
+  await expect(dialog.locator('[name=clock_label]')).toHaveValue('Дом');
+  await dialog.getByRole('button',{name:'Сохранить виджет',exact:true}).click();
+  await reload();
+  const next=(await (await vlad.request.get('/api/dashboard/layout')).json()).instances.find(w=>w.id==='home_clock').config;
+  expect(next.mode).toBe('solar');expect(next.timezone).toBe('Europe/Paris');expect(next.label).toBe('Дом');
+  expect(next.latitude).toBeCloseTo(48.85,2);
   expect(errors).toEqual([]);
-  console.log('Clock timezone passed: invited signup, Vladivostok first visit/reload/preview/save, regional day/night, shared automatic settings in New York, DST/date and preserved explicit Moscow.');
+  console.log('Clock timezone passed: invited signup, Vladivostok first visit/reload/preview/save, regional day/night, shared automatic settings in New York, DST/date, explicit Moscow, legacy named regions in both clock views and preserved captions when choosing a solar city.');
 }finally{
   await browser?.close();server.kill('SIGTERM');
   await new Promise(resolve=>server.exitCode!==null?resolve():server.once('exit',resolve));

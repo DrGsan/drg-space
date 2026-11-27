@@ -2,7 +2,14 @@ import {tText,tHtml} from "../../core/i18n.js";
 import { $, esc } from "../../core/ui.js";
 import { widgetRegistry } from "./registry.js";
 import { configureWidget } from "./configure.js";
-import {clockDefaults,clockRegions} from './widgets/clock-format.js';
+import {clockDefaults,clockRegions,clockModeTitle} from './widgets/clock-format.js';
+
+function clockDescription(config) {
+  const zone=config.timezone||clockDefaults.timezone;
+  const place=config.city_name||clockRegions.find(([timezone])=>timezone===zone)?.[1]||zone;
+  const label=config.label && config.label!==place ? config.label : clockModeTitle(config.mode);
+  return label+' · '+place;
+}
 
 export const widgetTitle = (item) => item.title || widgetRegistry.get(item.module_id)?.title || item.module_id;
 export async function openWidgetManager(ctx, changed=()=>{}) {
@@ -19,8 +26,7 @@ export async function openWidgetManager(ctx, changed=()=>{}) {
     const list=()=>{
       $('#layout-modules',host).innerHTML=draft.instances.map((item,i)=>{
         const title=widgetTitle(item),enabled=ctx.moduleEnabled(item.module_id);
-        const zone=item.config.timezone||clockDefaults.timezone;
-        const description=item.module_id==='weather'?(item.config.city || tText("dashboard:cityNotSelected")):item.module_id==='clock'?`${item.config.label || (item.config.mode==='digital'?tText("dashboard:digital"):tText("dashboard:analog"))} · ${clockRegions.find(([value])=>value===zone)?.[1]||zone}`:item.module_id==='rss'?tText("dashboard:sources", {value0:(item.config.feeds?.length || 0)}):item.module_id==='bookmarks'?tText("dashboard:shortcuts", {value0:(item.config.links?.length || 0)}):item.module_id==='media'?tText("dashboard:images", {value0:(item.config.items?.length || 0)}):'';
+        const description=item.module_id==='weather'?(item.config.city || tText("dashboard:cityNotSelected")):item.module_id==='clock'?clockDescription(item.config):item.module_id==='rss'?tText("dashboard:sources", {value0:(item.config.feeds?.length || 0)}):item.module_id==='bookmarks'?tText("dashboard:shortcuts", {value0:(item.config.links?.length || 0)}):item.module_id==='media'?tText("dashboard:images", {value0:(item.config.items?.length || 0)}):'';
         return `<div class="instance-row"><label class="check-label"><input type="checkbox" data-visible="${i}" ${enabled?'':'disabled'} ${enabled&&!item.hidden?'checked':''}>${esc(title)}</label><span class="small muted">${enabled?esc(description):tText("dashboard:sectionDisabled2")}</span><div class="instance-actions"><button class="text-link" data-configure="${i}" aria-label="${tHtml("dashboard:settings", {value0:(esc(title))})}" ${enabled?'':'disabled'}>${tHtml("dashboard:configure")}</button><button class="text-link danger" data-remove-widget="${i}" aria-label="${tHtml("dashboard:deleteWidget", {value0:(esc(title))})}">${tHtml("dashboard:delete")}</button></div></div>`;
       }).join('') || `<p class="muted">${tHtml("dashboard:noWidgetsYet")}</p>`;
       host.querySelectorAll('[data-visible]').forEach(input=>input.onchange=()=>draft.instances[Number(input.dataset.visible)].hidden=!input.checked);

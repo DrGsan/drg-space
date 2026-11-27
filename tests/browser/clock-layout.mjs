@@ -16,5 +16,37 @@ try{
    assert(geometry.every(g=>g.scroll<=g.client+1&&!g.overflow),JSON.stringify({engine,size,width,mode,theme,geometry}));
   }
  }
- await page.evaluate(()=>stopClock());assert.deepEqual(errors,[]);console.log(`Clock layout passed (${engine}): all 12 faces, four sizes, narrow world grids, 12-hour time, seconds and long dates fit.`);
+ // The live preview can give each of four cities considerably less space than the dashboard.
+ for(const scheme of ['light','dark'])for(const [size,width,height] of [
+  ['1x1',260,230],['2x1',536,230],['1x2',260,506],['2x2',536,506],['2x1',280,160],['2x2',216,170],
+ ]){
+  await page.evaluate(({scheme,size,width,height})=>{
+   window.stopClock?.();
+   document.documentElement.dataset.scheme=scheme;
+   const host=document.querySelector('#clocks');
+   Object.assign(host.style,{width:width+'px',height:height+'px',flex:'none'});
+   const cities=[
+    {timezone:'Europe/Moscow',label:'Москва',latitude:55.75,longitude:37.62},
+    {timezone:'Asia/Vladivostok',label:'Владивосток',latitude:43.12,longitude:131.89},
+    {timezone:'America/New_York',label:'Нью-Йорк',latitude:40.71,longitude:-74.01},
+    {timezone:'Australia/Lord_Howe',label:'Остров Лорд-Хау',latitude:-31.55,longitude:159.08},
+   ];
+   window.stopClock=Clock.mountClock(host,{instance:{size,config:{mode:'solar',cities,hour_format:'12h',date_format:'weekday'}}});
+  },{scheme,size,width,height});
+  const clipped=await page.locator('.clock-solar').evaluateAll(clocks=>clocks.flatMap(clock=>{
+   const bounds=clock.getBoundingClientRect(),issues=[];
+   const items=['.solar-rise time','.solar-set time','.solar-chart','.clock-details'].map(selector=>{
+    const rect=clock.querySelector(selector).getBoundingClientRect();
+    if(rect.width<1||rect.height<1||rect.left<bounds.left-1||rect.right>bounds.right+1||rect.top<bounds.top-1||rect.bottom>bounds.bottom+1)issues.push(selector);
+    return rect;
+   });
+   for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){
+    const a=items[i],b=items[j];
+    if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)issues.push(`overlap ${i}/${j}`);
+   }
+   return issues;
+  }));
+  assert.deepEqual(clipped,[],JSON.stringify({engine,scheme,size,width,height,clipped}));
+ }
+ await page.evaluate(()=>stopClock());assert.deepEqual(errors,[]);console.log(`Clock layout passed (${engine}): 12 faces and the solar clock, four sizes, narrow world grids, both solar color schemes, 12-hour time and long dates fit.`);
 }finally{await browser.close();}

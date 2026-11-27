@@ -8,6 +8,15 @@ class ClockCity(BaseModel):
     model_config=ConfigDict(extra='forbid')
     timezone:str=Field(default='local',min_length=1,max_length=100)
     label:str=Field(default='',max_length=100)
+    city_name:str=Field(default='',max_length=100,exclude_if=lambda value: not value)
+    latitude:float|None=Field(default=None,ge=-90,le=90,strict=True,exclude_if=lambda value: value is None)
+    longitude:float|None=Field(default=None,ge=-180,le=180,strict=True,exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def coordinate_pair(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError(localized_message('bothCoordinatesAreRequiredForTheCity'))
+        return self
 
     @field_validator('timezone')
     @classmethod
@@ -20,7 +29,7 @@ class ClockCity(BaseModel):
         return value
 
 class ClockConfig(ClockCity):
-    mode:Literal['analog','digital']='analog'
+    mode:Literal['analog','digital','solar']='analog'
     theme:Literal['classic','minimal','station','roman','orbit','bold','segments','flip','accent']='classic'
     # Empty means the existing single clock; all cities survive size changes.
     cities:list[ClockCity]=Field(default_factory=list,max_length=4)
@@ -33,7 +42,10 @@ class ClockConfig(ClockCity):
 
     @model_validator(mode='after')
     def primary_city(self):
-        if self.cities:self.timezone,self.label=self.cities[0].timezone,self.cities[0].label
+        if self.cities:
+            first=self.cities[0]
+            self.timezone,self.label,self.city_name=first.timezone,first.label,first.city_name
+            self.latitude,self.longitude=first.latitude,first.longitude
         return self
 
     @model_serializer(mode='wrap')
