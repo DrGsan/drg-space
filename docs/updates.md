@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.4.1
+
+Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. This update changes how the application reconnects to PostgreSQL. It uses the existing database schema and settings.
+
 ## 5.4.0
 
 Rebuild the app with `docker compose up -d --build --no-deps app`. The existing database schema and environment settings are compatible. To try the new clock face, open the clock widget settings, choose **Sunrise and sunset**, and select a city.
