@@ -341,9 +341,15 @@ class Database:
             def reset(raw):
                 raw.execute('RESET ALL')
                 configure(raw)
+            def reconnect_failed(pool):
+                # Timed-out waiters can fill the queue; new callers then can't
+                # trigger growth. Refill an empty pool from its own worker.
+                if not pool.closed and pool.get_stats()['pool_size'] == 0:
+                    pool.check()
             pool=ConnectionPool(self.url,min_size=1,max_size=4,open=False,
                 kwargs={'connect_timeout':10,'application_name':'drg-space'},
                 configure=configure,reset=reset,check=ConnectionPool.check_connection,
+                reconnect_timeout=30,reconnect_failed=reconnect_failed,
                 timeout=10,max_waiting=128,max_idle=60,num_workers=1)
             pool.open()
             try:pool.wait(timeout=10)
