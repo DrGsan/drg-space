@@ -18,10 +18,9 @@ export function documentUpdates(doc,send,{onDirty=()=>{},delay=60}={}){
   get version(){return version;},get acknowledged(){return acknowledged;},get dirty(){return version>acknowledged;},
   sync(state){vector=Y.encodeStateVectorFromUpdate(state);active=true;schedule(0);},
   offline(){active=false;flight=null;clearTimeout(timer);timer=null;},
-  reject(){flight=null;},
   ack(seq){
-   if(typeof seq!=='number'||!Number.isSafeInteger(seq)||!flight||seq<flight.seq||seq>version)return;
-   acknowledged=Math.max(acknowledged,seq);vector=flight.vector;flight=null;schedule(0);
+   if(!flight||seq!==flight.seq)return false;
+   acknowledged=seq;vector=flight.vector;flight=null;schedule(0);return true;
   },
   flush,
   destroy(){disposed=true;clearTimeout(timer);doc.off('update',changed);},

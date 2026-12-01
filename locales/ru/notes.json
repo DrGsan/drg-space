@@ -583,6 +583,8 @@
   "changeCover": "Изменить обложку",
   "addCover": "Добавить обложку",
   "connectingCollaborativeEditor": "Подключение совместного редактора…",
+  "sharedReadOnlyPreview": "Последняя загруженная версия · только чтение до подключения редактора.",
+  "sharedDraftRecovery": "Общая версия или права редактирования изменились. Несохранённые правки доступны в этом черновике.",
   "commentsAndDiscussions": "Комментарии и обсуждения",
   "availableForViewingAndExportInTheShared": "В общей странице Markdown доступен для просмотра и экспорта; редактируйте блоки.",
   "searchPageActions": "Поиск действий страницы",

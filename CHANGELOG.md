@@ -2,6 +2,14 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.4.2] — 2026-12-01 — Shared note recovery
+
+- Shared notes show their text while the collaborative editor connects and recover when connectivity returns.
+- Shared notes preserve inline images when synchronizing between devices.
+- Changes made during a disconnect remain available as a local draft if editing access is revoked.
+
+- **Installation:** Rebuild the app with your existing Compose configuration and data volumes.
+
 ## [5.4.1] — 2026-11-29 — PostgreSQL reconnection
 
 - Space reconnects automatically when PostgreSQL returns after a prolonged outage. Existing sessions can resume without an application restart.

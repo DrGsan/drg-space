@@ -34,6 +34,37 @@ def initialize(c,nid):
         sync=next_event(ws,'sync');return load_doc(base64.b64decode(sync['state'])),sync['epoch']
 
 
+def test_shared_note_seeds_inline_images_with_integer_widths():
+    c, _, _ = owner()
+    peer, _ = member(c)
+    sid = family(c)
+    join(c, peer, sid)
+    nid = shared(c, sid)['id']
+    props = {'url': 'https://example.test/inline.png', 'alt': 'Example', 'width': 42}
+    blocks = []
+    for kind in ('paragraph', 'bulletListItem'):
+        content = [XmlText('Before '), XmlElement('inlineImage', props), XmlText(' after')]
+        blocks.append(XmlElement('blockContainer', {'id': kind}, [XmlElement(kind, {}, content)]))
+    doc = Doc({'prosemirror': XmlFragment([XmlElement('blockGroup', {}, blocks)]), 'meta': Map({'title': 'Inline images'})})
+    with c.websocket_connect('/api/live/notes/' + nid) as ws:
+        hello(ws, c)
+        init = next_event(ws, 'init')
+        ws.send_json({'type': 'init', 'version': init['page']['version'], 'update': base64.b64encode(doc.get_update()).decode()})
+        sync = ws.receive_json()
+        assert sync['type'] == 'sync', sync
+    with peer.websocket_connect('/api/live/notes/' + nid) as ws:
+        hello(ws, peer)
+        assert next_event(ws, 'sync')['epoch'] == sync['epoch']
+    saved = peer.get('/api/notes/' + nid).json()
+    expected = [
+        {'type': 'text', 'text': 'Before ', 'styles': {}},
+        {'type': 'inlineImage', 'props': props},
+        {'type': 'text', 'text': ' after', 'styles': {}},
+    ]
+    assert [block['content'] for block in saved['blocks']] == [expected, expected]
+    assert all(type(block['content'][1]['props']['width']) is int for block in saved['blocks'])
+
+
 def test_family_requires_consent_and_owner_controls_members():
     c,_,_=owner();g,_=member(c);o,_=member(c,'outsider');sid=family(c);n=shared(c,sid)
     assert g.get('/api/notes/'+n['id']).status_code==404

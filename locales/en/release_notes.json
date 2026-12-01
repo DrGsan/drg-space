@@ -1,4 +1,8 @@
 {
+  "release5_4_2Title": "Shared note recovery",
+  "release5_4_2Change1": "Shared notes show their text while the collaborative editor connects and recover when connectivity returns.",
+  "release5_4_2Change2": "Shared notes preserve inline images when synchronizing between devices.",
+  "release5_4_2Change3": "Changes made during a disconnect remain available as a local draft if editing access is revoked.",
   "release5_4_1Title": "PostgreSQL reconnection",
   "release5_4_1Change1": "Space reconnects automatically when PostgreSQL returns after a prolonged outage. Existing sessions can resume without an application restart.",
   "release5_4_0Title": "Sunrise and sunset clock",

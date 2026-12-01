@@ -39,6 +39,9 @@ def project(doc,fail):
             elif isinstance(child,XmlElement) and child.tag=='equation':out.append({'type':'equation','props':{'latex':dict(child.attributes).get('latex','')}})
             elif isinstance(child,XmlElement) and child.tag=='inlineImage':
                 props=dict(child.attributes)
+                # Yjs numbers are projected as floats by pycrdt, even for integer widths.
+                width=props.get('width')
+                if isinstance(width,float) and width.is_integer():props['width']=int(width)
                 out.append({'type':'inlineImage','props':{key:props[key] for key in ('url','alt','width') if key in props}})
             else:fail(422,localized_message('unknownEmbeddedTextElement'))
         return out

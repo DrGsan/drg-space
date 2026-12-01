@@ -602,8 +602,11 @@ class NotesWorkspace {
     if(this.disposed||this.page?.id!==id)return true;this.showNoteRecovery(id,snapshot,true,saved);$('#page-save-status',this.host).textContent=saved?tText("notes:localDraftSaved"):tText("notes:copyLocalText");$('#retry-page-save',this.host).hidden=true;return true;
   }
   async retainNotionDraft(){
-    if(!this.page?.notion_sync||!this.state.dirty||this.recoveryBlocked)return;
-    const id=this.page.id,title=$('#page-title',this.host).value.trim()||tText("notes:untitled"),body=this.sourceDirty?$('#markdown-source',this.host).value:this.handle.markdown(),blocks=this.sourceDirty?pageBlocks({title,body,blocks:null}):structuredClone(this.handle.document()),snapshot={title,body,blocks,base_version:this.page.version,created:Date.now(),notion_sync:true};
+    if(this.page?.notion_sync&&this.state.dirty)await this.retainDraft('notion_sync');
+  }
+  async retainDraft(source){
+    if(!this.handle||this.recoveryBlocked)return;
+    const id=this.page.id,title=$('#page-title',this.host).value.trim()||tText("notes:untitled"),body=this.sourceDirty?$('#markdown-source',this.host).value:this.handle.markdown(),blocks=this.sourceDirty?pageBlocks({title,body,blocks:null}):structuredClone(this.handle.document()),snapshot={title,body,blocks,base_version:this.page.version,created:Date.now(),[source]:true};
     clearTimeout(this.timer);clearTimeout(this.maxSaveTimer);this.recoveryBlocked=true;this.recoverySnapshot=snapshot;
     this.handle.editor.isEditable=false;$('#page-title',this.host).disabled=true;$('#markdown-source',this.host).readOnly=true;
     let saved=true;try{await saveNoteRecovery(this.ctx,id,snapshot);}catch(error){saved=false;this.ctx.toast(error.message);}
@@ -613,7 +616,8 @@ class NotesWorkspace {
   showNoteRecovery(id,snapshot,blocked,saved){
     if(this.disposed||this.page?.id!==id)return;this.recoverySnapshot=snapshot;
     $('[data-note-recovery]',this.host)?.remove();const banner=document.createElement('details');banner.dataset.noteRecovery='';banner.className='note-status-chip note-recovery-chip';
-    banner.innerHTML=`<p>${blocked?tText(snapshot.notion_sync?'portability:notionUnsavedKept':"notes:thePageHasEnteredCollaborativeModeSavingThe"):tText("notes:yourPreviousLocalDraftIsSavedOnThis")}</p><p class="hint">${saved?tText("notes:theDraftIsEncryptedAndIsOnlyAccessible"):tText("notes:failedToSaveTheDraftToTheDevice")}</p><div class="federation-person-actions"><button class="secondary compact" data-recovery-view>${tHtml("notes:viewAndCopyDraft")}</button>${blocked?`<button class="primary compact" data-recovery-open>${tHtml(snapshot.notion_sync?'portability:notionOpenSaved':"notes:openTheSharedVersion")}</button>`:''}<button class="text-link danger-link" data-recovery-discard>${tHtml("notes:deleteLocalDraft")}</button></div><p class="error" data-recovery-error role="alert"></p>`;
+    const blockedMessage=snapshot.notion_sync?'portability:notionUnsavedKept':snapshot.shared_live?'notes:sharedDraftRecovery':'notes:thePageHasEnteredCollaborativeModeSavingThe';
+    banner.innerHTML=`<p>${blocked?tText(blockedMessage):tText("notes:yourPreviousLocalDraftIsSavedOnThis")}</p><p class="hint">${saved?tText("notes:theDraftIsEncryptedAndIsOnlyAccessible"):tText("notes:failedToSaveTheDraftToTheDevice")}</p><div class="federation-person-actions"><button class="secondary compact" data-recovery-view>${tHtml("notes:viewAndCopyDraft")}</button>${blocked?`<button class="primary compact" data-recovery-open>${tHtml(snapshot.notion_sync?'portability:notionOpenSaved':"notes:openTheSharedVersion")}</button>`:''}<button class="text-link danger-link" data-recovery-discard>${tHtml("notes:deleteLocalDraft")}</button></div><p class="error" data-recovery-error role="alert"></p>`;
     const content=document.createElement('div');content.className='note-status-popover';content.innerHTML=banner.innerHTML;banner.replaceChildren();const summary=document.createElement('summary');summary.textContent=(blocked?'⚠ ':'')+tText('notes:localDraft');summary.dataset.badgeIcon=blocked?'⚠':'▤';summary.setAttribute('aria-label',tText('notes:localDraft'));summary.title=tText('notes:localDraft');banner.append(summary,content);statusBadges(this.host).append(banner);
     $('[data-recovery-view]',banner).onclick=()=>{const dialog=this.ctx.modal(`<h2>${tHtml("notes:yourLocalDraft")}</h2><p class="hint">${tHtml("notes:thisDoesNotReplaceTheMainVersionCopy")}</p><textarea rows="10" readonly data-recovery-text aria-label="${tHtml("notes:localDraft")}"></textarea><button class="primary" data-recovery-copy>${tHtml("notes:copyText")}</button>`);$('[data-recovery-text]',dialog).value=snapshot.body;$('[data-recovery-copy]',dialog).onclick=()=>navigator.clipboard.writeText(snapshot.body).then(()=>this.ctx.toast(tText("notes:textCopied"))).catch(()=>{$('[data-recovery-text]',dialog).select();this.ctx.toast(tText("notes:manuallyCopyTheSelectedText"));});};
     const action=fn=>async event=>{const button=event.currentTarget;button.disabled=true;try{await fn();}catch(problem){$('[data-recovery-error]',banner).textContent=problem.message;}finally{button.disabled=false;}};
@@ -718,26 +722,85 @@ class NotesWorkspace {
       this.host.querySelectorAll('[data-crumb]').forEach(b=>b.onclick=()=>this.open(b.dataset.crumb));return;
     }
     if(page.space_id||page.federation_shared){
-      $('#page-title',this.host).disabled=true;
-      $('#share-page',this.host).disabled=true;
+      const title=$('#page-title',screen),share=$('#share-page',screen),editor=$('#block-editor',screen);
+      const statusText=$('#page-save-status',screen),presence=$('#live-presence',screen),retry=$('#retry-page-save',screen);
+      const help=$('.editor-help',screen),editorHelp=help.textContent;
+      let preview,mounted=false;
+      const labels={
+        saved:tText('notes:savedOnline'),saving:tText('notes:saving'),offline:tText('notes:noConnection2'),
+        error:tText('notes:saveError'),blocked:tText('notes:saveError'),
+      };
+      const current=()=>!this.disposed&&this.live===live&&this.page?.id===page.id;
+      const showPreview=()=>{
+        if(!current()||live.online||mounted||preview)return;
+        preview=mountBlockEditor(editor,page,{readOnly:true,getPage:id=>this.state.notes.find(n=>n.id===id),openPage:id=>this.open(id)});
+        this.handle=preview;
+        help.textContent=tText('notes:sharedReadOnlyPreview');
+        this.revealLinkedBlock();
+      };
+      const blockEditing=async(message,status)=>{
+        title.disabled=true;
+        share.disabled=true;
+        if(this.handle)this.handle.editor.isEditable=false;
+        presence.textContent=message;
+        if(live.hasUnsavedChanges){await this.retainDraft('shared_live');return;}
+        if(status===401||status===404){this.handle?.destroy();this.handle=null;return;}
+        try{
+          const latest=await this.ctx.api('/notes/'+page.id,'GET',undefined,true,{}, {timeoutMs:10000});
+          if(!current()||live.hasUnsavedChanges)return;
+          if(status===409||latest.role!=='editor'||(latest.locked&&!latest.unlock_until)||(!latest.space_id&&!latest.federation_shared)){
+            const index=this.state.notes.findIndex(n=>n.id===latest.id);
+            if(index>=0)this.state.notes[index]=latest;
+            await this.open(page.id,false);
+          }
+        }catch(error){
+          if(!current())return;
+          if([401,403,404].includes(error.status)){this.handle?.destroy();this.handle=null;}
+          presence.textContent=error.message;
+        }
+      };
+      title.disabled=true;
+      share.disabled=true;
+      statusText.textContent=tText("notes:connectingCollaborativeEditor");
+      presence.textContent='';
+      retry.textContent=tText('notes:retry');
       const live=collaborativePage(page,this.ctx,{
         onDirty:()=>this.changed(),
         onVersion:v=>{if(v&&this.page?.id===page.id){this.page.version=Math.max(this.page.version||0,v);const p=this.state.notes.find(n=>n.id===page.id);if(p)p.version=Math.max(p.version||0,v);}},
         onTitle:title=>{if(this.page?.id!==page.id)return;this.page.title=title;const p=this.state.notes.find(n=>n.id===page.id);if(p)p.title=title;const input=$('#page-title',this.host);if(input&&input.value!==title)input.value=title;this.tree();},
-        onStatus:status=>{if(this.page?.id!==page.id)return;const el=$('#page-save-status',this.host);if(el)el.textContent={saved:tText("notes:savedOnline"),saving:tText("notes:saving"),offline:tText("notes:noConnection2"),error:tText("notes:saveError")}[status];const retry=$('#retry-page-save',this.host);if(retry)retry.hidden=!['offline','error'].includes(status);},
-        onPresence:names=>{const el=$('#live-presence',this.host);if(el)el.textContent=tText("notes:togetherOnThePage", {value0:([...new Set(names)].join(', '))});},
-        onError:e=>{this.ctx.toast(e.message);if([401,403,404,423].includes(e.status)){if(e.status===403||e.status===423)this.refresh().then(()=>{if(!this.disposed&&this.page?.id===page.id)this.open(page.id,false);});const title=$('#page-title',this.host);if(title)title.disabled=true;if(this.handle)this.handle.editor.isEditable=false;}},
-        onReset:async()=>{if(this.disposed)return;this.ctx.toast(tText("notes:anotherVersionOfThePageHasBeenRestored"));try{await this.refresh();await this.open(page.id,false);}catch(e){this.ctx.toast(e.message);}}
+        onStatus:status=>{
+          if(!current())return;
+          statusText.textContent=labels[status];
+          retry.hidden=!['offline','error'].includes(status);
+          if(status==='offline'){presence.textContent='';showPreview();}
+        },
+        onPresence:names=>{if(current()&&live.online)presence.textContent=tText("notes:togetherOnThePage", {value0:([...new Set(names)].join(', '))});},
+        onError:error=>{
+          if(!current())return;
+          presence.textContent=error.message;
+          if([401,403,404,423].includes(error.status))blockEditing(error.message,error.status);
+          else showPreview();
+        },
+        onReset:()=>{if(current())blockEditing(tText("notes:anotherVersionOfThePageHasBeenRestored"),409);}
       });
       this.live=live;
-      try{await live.ready;}catch(e){if(!this.disposed&&this.live===live){$('#live-presence',this.host).textContent=e.message;}return;}
-      if(this.disposed||this.live!==live||this.page?.id!==page.id)return;
-      $('#page-title',this.host).value=live.doc.getMap('meta').get('title')||tText("notes:untitled");$('#page-title',this.host).disabled=false;
+      retry.onclick=()=>{
+        live.retry();
+        retry.hidden=true;
+        statusText.textContent=tText("notes:connectingCollaborativeEditor");
+      };
+      const previewTimer=setTimeout(showPreview,2000);
+      try{await live.ready;}catch{return;}
+      finally{clearTimeout(previewTimer);}
+      if(!current())return;
+      mounted=true;
+      if(preview){preview.destroy();this.handle=null;help.textContent=editorHelp;}
+      title.value=live.doc.getMap('meta').get('title')||tText("notes:untitled");title.disabled=false;
       $('#markdown-source',this.host).readOnly=true;
     }
     this.handle = mountBlockEditor($("#block-editor", this.host), page, {
       collaboration:this.live?.collaboration,
-      onChange: () => this.changed(),
+      onChange: this.live?undefined:()=>this.changed(),
       getPage: (id) => this.state.notes.find((n) => n.id === id),
       openPage: (id) => this.open(id),
       createDatabase: blockId=>this.newDatabase(page.id,blockId),
@@ -759,7 +822,7 @@ class NotesWorkspace {
     });
     this.subpageLinksKey=JSON.stringify(pageLinkIds(this.handle.document()));
     if(this.handle.normalizedOnLoad&&!this.live)this.changed();
-    $("#page-title", this.host).oninput = () => {if(this.live)this.live.title($("#page-title",this.host).value);this.changed();};
+    $("#page-title", this.host).oninput = () => {if(this.live)this.live.title($("#page-title",this.host).value);else this.changed();};
     $("#markdown-source", this.host).oninput = () => {
       this.sourceDirty = true;
       this.changed();
@@ -825,7 +888,7 @@ class NotesWorkspace {
       return false;
     }
     clearTimeout(this.timer);clearTimeout(this.maxSaveTimer);this.maxSaveTimer=null;
-    if(this.page?.role&&this.page.role!=='editor')return true;
+    if(this.page?.role&&this.page.role!=='editor'&&!this.live)return true;
     if(this.page?.kind==='database')return this.flushDatabase(notify);
     if (this.pending) {
       const ok = await this.pending;
@@ -836,13 +899,16 @@ class NotesWorkspace {
     if(this.page?.space_id||this.page?.federation_shared){
       // A freshly opened, unchanged page can be left while its live connection
       // is still starting. Local edits must always wait for server acknowledgement.
-      if(!notify&&!this.state.dirty&&!this.live?.hasUnsavedChanges)return true;
-      if(!this.live||!this.handle)return false;
-      const ok=await this.live.flush();
-      if(!ok){if(notify)this.ctx.toast(tText("notes:changesHaveNotBeenConfirmedByTheServer"));if(!this.disposed)$('#retry-page-save',this.host).hidden=false;return false;}
+      const live=this.live;
+      if(!notify&&!this.state.dirty&&!live?.hasUnsavedChanges)return true;
+      if(!live||!this.handle)return false;
+      const ok=await live.flush();
+      if(!ok){if(notify)this.ctx.toast(tText("notes:changesHaveNotBeenConfirmedByTheServer"));return false;}
       try{
-        const saved=await this.ctx.api('/notes/'+this.page.id);this.page={...saved};const idx=this.state.notes.findIndex(n=>n.id===saved.id);if(idx>=0)this.state.notes[idx]=saved;
-        this.state.dirty=!this.live.isSaved;if(this.state.dirty)return this.flush(notify);await this.syncSubpageTree();if(!this.disposed){this.tree();if(notify)this.ctx.toast(tText("notes:mainPageSaved"));}return true;
+        const saved=await this.ctx.api('/notes/'+this.page.id,'GET',undefined,true,{}, {timeoutMs:10000});
+        if(this.disposed||this.live!==live)return false;
+        this.page={...saved};const idx=this.state.notes.findIndex(n=>n.id===saved.id);if(idx>=0)this.state.notes[idx]=saved;
+        this.state.dirty=live.hasUnsavedChanges;if(this.state.dirty)return this.flush(notify);await this.syncSubpageTree();if(!this.disposed){this.tree();if(notify)this.ctx.toast(tText("notes:mainPageSaved"));}return true;
       }catch(e){this.ctx.toast(e.message);return false;}
     }
     if (!this.page || (!this.state.dirty&&!this.forceDraft)) return true;
