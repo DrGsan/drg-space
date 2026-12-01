@@ -583,6 +583,8 @@
   "changeCover": "Change Cover",
   "addCover": "Add Cover",
   "connectingCollaborativeEditor": "Connecting collaborative editor…",
+  "sharedReadOnlyPreview": "Last loaded version · read-only until the editor connects.",
+  "sharedDraftRecovery": "The shared version or your editing access changed. Your unsaved edits are available in this draft.",
   "commentsAndDiscussions": "Comments and Discussions",
   "availableForViewingAndExportInTheShared": "Available for viewing and export in the shared Markdown page; edit blocks.",
   "searchPageActions": "Search Page Actions",
