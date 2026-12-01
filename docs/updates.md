@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.4.2
+
+Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database schema, data volumes, and settings are compatible. Deploy this server update before rolling out native clients that edit inline images in shared notes.
+
 ## 5.4.1
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. This update changes how the application reconnects to PostgreSQL. It uses the existing database schema and settings.
