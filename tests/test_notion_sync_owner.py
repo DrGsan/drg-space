@@ -7,7 +7,6 @@ from tests.test_notion_sync_service import initialized,imported,ROOT
 from app import main as m
 from app.notion_sync.connections import Connections
 from app.notion_sync.client import NotionError
-from app.notion_sync import access
 
 
 @pytest.mark.parametrize('role',['member','admin'])
@@ -49,9 +48,7 @@ def test_oauth_callback_rechecks_owner_role_before_and_after_provider_exchange(w
 def test_role_revocation_stops_provider_calls_and_keeps_existing_copy_readonly():
     c,s,provider,service,stamp=initialized();identity,mapping=imported(service,s)
     client=service.connections.client('read')
-    access.write_enabled()
     with m.db() as db:
-        db.execute("UPDATE notion_roots SET mode='duplex' WHERE id=?",(identity,))
         db.execute("UPDATE users SET role='admin' WHERE id=?",(s['user_id'],))
     before=len(provider.requests)
     with pytest.raises(NotionError) as error:service.connections.client('read')

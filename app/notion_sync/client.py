@@ -1,8 +1,4 @@
-"""Fixed-origin REST client. Content writes require an explicit write client.
-
-A search/query uses POST without changing content, so gate paths, not just verbs.
-No provider response body or credential is included in exceptions/logs.
-"""
+"""Fixed-origin Notion client for reading pages, blocks, and databases."""
 import hashlib
 import json
 import re
@@ -26,24 +22,22 @@ def page_id(value):
 def digest(value):return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 class NotionClient:
-    def __init__(self,token,*,write=False,transport=None,before_request=None):
-        self.write=write
-        self.before_request=before_request or (lambda mutation:None)
+    def __init__(self,token,*,transport=None,before_request=None):
+        self.before_request=before_request or (lambda:None)
         self.http=httpx.Client(base_url=API_ORIGIN,headers={'Authorization':'Bearer '+token,'Notion-Version':API_VERSION,'Content-Type':'application/json'},timeout=httpx.Timeout(30,connect=10),follow_redirects=False,transport=transport)
     def close(self):self.http.close()
     def request(self,method,path,data=None):
         read=(method=='GET' and re.fullmatch(r'/v1/(pages/[0-9a-f-]+(?:/markdown|/properties/[A-Za-z0-9%_:.-]+)?|blocks/[0-9a-f-]+(?:/children)?|databases/[0-9a-f-]+|data_sources/[0-9a-f-]+|views(?:/[0-9a-f-]+)?|users/me)',path.split('?',1)[0])) or (method=='POST' and (path=='/v1/search' or re.fullmatch(r'/v1/data_sources/[0-9a-f-]+/query',path)))
-        writable=(method=='PATCH' and re.fullmatch(r'/v1/(blocks/[0-9a-f-]+(?:/children)?|pages/[0-9a-f-]+(?:/markdown)?)',path)) or (method=='POST' and path in ('/v1/pages','/v1/file_uploads')) or (method=='POST' and re.fullmatch(r'/v1/file_uploads/[0-9a-f-]+/(send|complete)',path))
-        if not read and not(self.write and writable):raise NotionError('notionWriteForbidden',403)
-        self.before_request(not bool(read))
+        if not read:raise NotionError('notionWriteForbidden',403)
+        self.before_request()
         try:response=self.http.request(method,path,json=data) if data is not None else self.http.request(method,path)
-        except httpx.HTTPError:raise NotionError('notionWriteUncertain' if not read else 'notionUnavailable',503,30) from None
+        except httpx.HTTPError:raise NotionError('notionUnavailable',503,30) from None
         if response.status_code in (429,529):
             try:delay=max(1,min(86400,int(response.headers.get('Retry-After','60'))))
             except ValueError:delay=60
             raise NotionError('notionRateLimited',response.status_code,delay)
         if response.status_code in (401,403,404):raise NotionError({401:'notionAuthorizationExpired',403:'notionAccessDenied',404:'notionSourceUnavailable'}[response.status_code],response.status_code)
-        if response.status_code>=500:raise NotionError('notionWriteUncertain' if not read else 'notionUnavailable',response.status_code,30)
+        if response.status_code>=500:raise NotionError('notionUnavailable',response.status_code,30)
         if not response.is_success:raise NotionError('notionInvalidResponse',response.status_code)
         try:value=response.json()
         except ValueError:raise NotionError('notionInvalidResponse') from None

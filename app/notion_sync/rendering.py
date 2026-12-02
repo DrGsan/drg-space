@@ -26,7 +26,7 @@ def repair(service,identity):
         link=c.execute("SELECT p.* FROM notion_pages p JOIN notion_roots r ON r.id=p.root_id JOIN notion_connections n ON n.id=r.connection_id JOIN users u ON u.id=r.user_id WHERE p.id=? AND p.status='active' AND r.mode='pull' AND r.status IN ('active','importing') AND n.status='active' AND n.kind='read' AND n.user_id=r.user_id AND p.user_id=r.user_id AND u.role='owner' AND NOT EXISTS(SELECT 1 FROM notion_jobs j WHERE j.root_id=r.id AND j.direction='push')",(identity,)).fetchone()
         if not link:return
         value=json.loads(link['payload']);source=value.get('source')
-        if not source or value.get('conflict') or value.get('outbound'):return
+        if not source or value.get('conflict'):return
         if value.get('render_revision',0)>=RENDER_REVISION and not needs_synced_refresh(source['blocks']):return
         note=c.execute('SELECT * FROM notes WHERE id=?',(link['note_id'],)).fetchone()
         if not note or note['deleted'] is not None or note['locked'] or note['space_id'] is not None or note['user_id']!=link['user_id'] or local_hash(note)!=value.get('local_hash'):return
@@ -80,7 +80,6 @@ def repair(service,identity):
             c.execute('UPDATE notes SET blocks=?,body=?,version=version+1,updated=? WHERE id=?',(dump(blocks),body,stamp,note['id']))
             saved=c.execute('SELECT * FROM notes WHERE id=?',(note['id'],)).fetchone()
             value['local_hash']=local_hash(saved)
-            value['baseline']={key:json.loads(saved[key]) if key=='blocks' else saved[key] for key in ('title','blocks','icon','cover','parent_id')}
             note_version=saved['version']
         value.update(render_revision=RENDER_REVISION,issues=source.get('issues',[])+issues)
         c.execute('UPDATE notion_pages SET payload=?,note_version=? WHERE id=?',(dump(value),note_version,identity))

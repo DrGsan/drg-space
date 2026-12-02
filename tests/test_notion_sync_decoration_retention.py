@@ -9,7 +9,6 @@ from tests.test_notion_sync_service import initialized,imported,ROOT,rt
 from app import main as m
 from app.data_crypto import MediaStore,media_store,StorageError
 from app.modules.note_assets import purge_unused_assets
-from app.notion_sync import access
 from app.notion_sync.client import NotionError
 from app.notion_sync.decorations import owned,retained
 from app.notion_sync.recovery import review,resolve
@@ -27,15 +26,12 @@ def linked(kind):
 
 def conflict(state,kind):
     c,s,p,service,stamp,rid,nid,aid,downloads=state
-    with m.db() as db:db.execute("UPDATE notion_roots SET mode='duplex' WHERE id=?",(rid,))
-    access.write_enabled();note=c.get('/api/notes/'+nid).json()
-    changed=c.patch('/api/notes/'+nid,json={kind:'🧪' if kind=='icon' else '', 'version':note['version']})
-    assert changed.status_code==200,changed.text
+    with m.db() as db:
+        db.execute("UPDATE notion_roots SET mode='duplex' WHERE id=?",(rid,))
+        if kind=='icon':db.execute("UPDATE notes SET icon=?,version=version+1 WHERE id=?",('🧪',nid))
+        else:db.execute("UPDATE notes SET cover='',version=version+1 WHERE id=?",(nid,))
     p.blocks[ROOT][0]['paragraph']['rich_text']=rt('Changed at source')
-    with m.db() as db:root=dict(db.execute('SELECT * FROM notion_roots WHERE id=?',(rid,)).fetchone())
-    client=service.connections.client('read')
-    try:service.pull(root,client,ROOT)
-    finally:client.close()
+    service.retire_outbound()
     with m.db() as db:assert db.execute('SELECT status FROM notion_roots WHERE id=?',(rid,)).fetchone()[0]=='conflict'
 
 
@@ -62,7 +58,7 @@ def test_conflict_decoration_survives_retention_and_real_recovery(kind,keep):
     note=c.get('/api/notes/'+nid).json();assert note[kind]=='image:'+aid
     assert c.get(note[kind+'_url']).status_code==200
     assert len(downloads)==before
-    assert service.status(s['user_id'])['roots'][0]['mode']=='duplex'
+    assert service.status(s['user_id'])['roots'][0]['mode']=='pull'
 
 
 @pytest.mark.parametrize('kind',['icon','cover'])

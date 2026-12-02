@@ -1,4 +1,7 @@
 {
+  "release5_4_3Title": "Read-only Notion sync",
+  "release5_4_3Change1": "Notion sync is now read-only. Linked notes still receive updates from Notion and can be copied into an editable note in Space.",
+  "release5_4_3Change2": "Recovery restores the Notion version and can preserve the current local version as an independent note.",
   "release5_4_2Title": "Shared note recovery",
   "release5_4_2Change1": "Shared notes show their text while the collaborative editor connects and recover when connectivity returns.",
   "release5_4_2Change2": "Shared notes preserve inline images when synchronizing between devices.",

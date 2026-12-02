@@ -13,15 +13,14 @@ async function notionConflict(ctx,id,changed){
   let review,busy=false,keepCopy=true,done=false;
   function controls(){
     for(const control of content.querySelectorAll('button,select,input'))control.disabled=busy||done;
-    const push=content.querySelector('[data-send-local]');if(push)push.disabled=busy||done||!review?.can_push;
     const pull=content.querySelector('[data-accept-source]');if(pull)pull.disabled=busy||done||!review;
   }
   const action=fn=>async()=>{
     if(busy)return;busy=true;error.textContent='';controls();
     try{await fn();}catch(e){error.textContent=e.message;}finally{busy=false;controls();}
   };
-  async function resolve(direction){
-    const result=await ctx.api(base+'/roots/'+id+'/recovery','POST',{note_id:review.note_id,review_hash:review.hash,version:review.version,note_version:review.note_version,local_hash:review.local_hash,direction,keep_copy:keepCopy});
+  async function resolve(){
+    const result=await ctx.api(base+'/roots/'+id+'/recovery','POST',{note_id:review.note_id,review_hash:review.hash,version:review.version,note_version:review.note_version,local_hash:review.local_hash,direction:'pull',keep_copy:keepCopy});
     done=true;await changed();
     content.innerHTML=`<p role="status">${tHtml('portability:notionRecoveryDone')}</p>${result.independent_copy?`<a class="secondary" href="/page/${esc(result.independent_copy)}">${tHtml('portability:notionIndependentCopy')}</a>`:''}`;
   }
@@ -29,12 +28,12 @@ async function notionConflict(ctx,id,changed){
     // A failed refresh must not leave an old, apparently actionable review.
     review=null;controls();
     const next=await ctx.api(base+'/roots/'+id+'/recovery'+(nid?'?note_id='+encodeURIComponent(nid):''));if(!el.isConnected)return;review=next;
-    content.innerHTML=`<label>${tHtml('portability:notionRecoveryPage')}<select data-recovery-page>${review.pages.map(page=>`<option value="${esc(page.note_id)}" ${page.note_id===review.note_id?'selected':''}>${esc(page.title)}</option>`).join('')}</select></label><div class="notion-conflict-columns"><section><h3>${tHtml('portability:notionLocalVersion')}</h3><pre>${esc(review.local)}</pre></section><section><h3>${tHtml('portability:notionRemoteVersion')}</h3><pre>${esc(review.remote)}</pre></section></div><div class="notion-recovery-copy"><label><input type="checkbox" data-keep-copy ${keepCopy?'checked':''}>${tHtml('portability:notionRecoveryKeepCopy')}</label><p class="hint">${tHtml('portability:notionRecoveryCopyHint')}</p></div><div class="notion-recovery-directions"><button class="primary" data-accept-source>${tHtml('portability:notionRecoveryPull')}</button><button class="secondary" data-send-local>${tHtml('portability:notionRecoveryPush')}</button></div>${review.push_reason?`<p class="hint" role="status">${tHtml('portability:notionRecoveryPushBlocked')} ${esc(tText('server:'+review.push_reason))}</p>`:''}<button class="text-link" data-reload-review>${tHtml('portability:notionReloadReview')}</button>`;
+    content.innerHTML=`<label>${tHtml('portability:notionRecoveryPage')}<select data-recovery-page>${review.pages.map(page=>`<option value="${esc(page.note_id)}" ${page.note_id===review.note_id?'selected':''}>${esc(page.title)}</option>`).join('')}</select></label><div class="notion-conflict-columns"><section><h3>${tHtml('portability:notionLocalVersion')}</h3><pre>${esc(review.local)}</pre></section><section><h3>${tHtml('portability:notionRemoteVersion')}</h3><pre>${esc(review.remote)}</pre></section></div><div class="notion-recovery-copy"><label><input type="checkbox" data-keep-copy ${keepCopy?'checked':''}>${tHtml('portability:notionRecoveryKeepCopy')}</label><p class="hint">${tHtml('portability:notionRecoveryCopyHint')}</p></div><div class="notion-recovery-directions"><button class="primary" data-accept-source>${tHtml('portability:notionRecoveryPull')}</button></div><button class="text-link" data-reload-review>${tHtml('portability:notionReloadReview')}</button>`;
     $('[data-keep-copy]',el).onchange=event=>{keepCopy=event.target.checked;};
     $('[data-recovery-page]',el).onchange=action(()=>load($('[data-recovery-page]',el).value));
     $('[data-reload-review]',el).onclick=action(()=>load());
-    $('[data-accept-source]',el).onclick=action(()=>resolve('pull'));
-    $('[data-send-local]',el).onclick=action(()=>resolve('push'));controls();
+    $('[data-accept-source]',el).onclick=action(resolve);
+    controls();
   }
   try{await action(()=>load())();}catch(e){error.textContent=e.message;}
   if(!review){content.innerHTML=`<button class="secondary" data-review-retry>${tHtml('portability:notionReloadReview')}</button>`;$('[data-review-retry]',el).onclick=action(()=>load());}
@@ -120,9 +119,9 @@ export async function notionSyncDialog(ctx,{openPage}={}){
       }
       const failure=$('[data-link-error]',element);failure.hidden=!root.error||(root.error==='notionAssetUnavailable'&&failures.length>0);if(root.error)text(failure,tText('server:'+root.error,root.error_params||{}));
       $('[data-link-visibility]',element).hidden=root.status!=='importing'&&(!root.note_id||root.copy_available);
-      const controlsKey=JSON.stringify([root.status,root.mode,root.note_id,root.copy_available,root.has_conflict,state.write_configured,root.has_asset_errors]);
+      const controlsKey=JSON.stringify([root.status,root.note_id,root.copy_available,root.has_conflict,root.has_asset_errors]);
       if(card.controlsKey!==controlsKey){
-        $('[data-link-controls]',element).innerHTML=`${root.note_id&&root.status==='active'?`<div class="notion-sync-experiment"><label><input type="checkbox" data-sync-experiment="${esc(root.id)}" ${root.mode==='duplex'?'checked':''} ${state.write_configured||root.mode==='duplex'?'':'disabled'}>${tHtml('portability:notionExperimental')}</label><p class="hint">${tHtml(state.write_configured?'portability:notionExperimentalHelp':'portability:notionWriteSetup')}</p></div>`:''}<div class="notion-sync-actions">${root.copy_available&&(root.status==='paused'||root.status==='conflict'||root.has_conflict)?`<button class="primary" data-sync-conflict="${esc(root.id)}">${tHtml('portability:notionRecovery')}</button>`:''}${root.status==='ready'?`<button class="primary" data-sync-confirm="${esc(root.id)}">${tHtml('portability:notionCreateCopy')}</button>`:''}${root.copy_available?`<button class="secondary compact" data-sync-open="${esc(root.note_id)}">${tHtml('portability:notionOpenCopy')}</button>`:''}${root.status==='active'?`<button class="secondary compact" data-sync-action="pause" data-root="${esc(root.id)}">${tHtml('portability:notionPause')}</button>`:''}${root.status==='paused'?`<button class="secondary compact" data-sync-action="resume" data-root="${esc(root.id)}">${tHtml('portability:notionResume')}</button>`:''}<button class="text-link" data-sync-action="${root.note_id?'disconnect':'cancel'}" data-root="${esc(root.id)}">${tHtml(root.note_id?'portability:notionDisconnect':'common:cancel')}</button></div>`;
+        $('[data-link-controls]',element).innerHTML=`<div class="notion-sync-actions">${root.copy_available&&(root.status==='paused'||root.status==='conflict'||root.has_conflict)?`<button class="primary" data-sync-conflict="${esc(root.id)}">${tHtml('portability:notionRecovery')}</button>`:''}${root.status==='ready'?`<button class="primary" data-sync-confirm="${esc(root.id)}">${tHtml('portability:notionCreateCopy')}</button>`:''}${root.copy_available?`<button class="secondary compact" data-sync-open="${esc(root.note_id)}">${tHtml('portability:notionOpenCopy')}</button>`:''}${root.status==='active'?`<button class="secondary compact" data-sync-action="pause" data-root="${esc(root.id)}">${tHtml('portability:notionPause')}</button>`:''}${root.status==='paused'?`<button class="secondary compact" data-sync-action="resume" data-root="${esc(root.id)}">${tHtml('portability:notionResume')}</button>`:''}<button class="text-link" data-sync-action="${root.note_id?'disconnect':'cancel'}" data-root="${esc(root.id)}">${tHtml(root.note_id?'portability:notionDisconnect':'common:cancel')}</button></div>`;
         card.controlsKey=controlsKey;
         if(root.has_asset_errors&&['active','importing'].includes(root.status)){
           const retry=document.createElement('button');retry.className='secondary compact';retry.dataset.syncAction='retry_assets';retry.dataset.root=root.id;text(retry,tText('portability:notionRetryAssets'));
@@ -145,11 +144,6 @@ export async function notionSyncDialog(ctx,{openPage}={}){
       return ctx.api(base+'/roots/'+root.id+'/action','POST',{action,version:root.version});
     });
     for(const button of el.querySelectorAll('[data-sync-conflict]'))button.onclick=()=>notionConflict(ctx,button.dataset.syncConflict,refresh);
-    for(const input of el.querySelectorAll('[data-sync-experiment]'))input.onchange=act(async()=>{
-      const root=state.roots.find(r=>r.id===input.dataset.syncExperiment),enabled=input.checked;
-      if(enabled&&!confirm(tText('portability:notionExperimentalConfirm'))){input.checked=false;return;}
-      await ctx.api(base+'/roots/'+root.id+'/experimental','POST',{enabled,version:root.version});
-    });
     for(const button of el.querySelectorAll('[data-sync-open]'))button.onclick=()=>{
       $('.modal-close',el).click();if(openPage)openPage(button.dataset.syncOpen);else location.assign('/page/'+button.dataset.syncOpen);
     };

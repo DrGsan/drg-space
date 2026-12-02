@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 import pytest
 from tests.test_security import reset,owner,member,note
-from tests.test_notion_sync_outbound import enabled
+from tests.test_notion_sync_service import initialized,imported,ROOT,paragraph
 from tests.test_social import family,join
 from app import main as m
 from app.database import Connection
@@ -35,10 +35,10 @@ def test_private_note_read_and_save_do_not_build_workspace_access_index(monkeypa
 
 
 def test_thousand_note_catalog_is_batched_and_unchanged_transfer_is_small(monkeypatch):
-    c,s,p,service,stamp,rid,mapping,patches=enabled()
+    c,s,p,service,stamp=initialized();p.blocks[ROOT]=[paragraph("Hello")]
+    rid,mapping=imported(service,s)
     with m.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute("UPDATE notion_roots SET mode='pull' WHERE id=?",(rid,))
         source=dict(db.execute('SELECT * FROM notes').fetchone());link=dict(db.execute('SELECT * FROM notion_pages').fetchone())
         for i in range(1,1000):
             nid=f'audit-{i:010d}';remote=str(uuid.uuid5(uuid.NAMESPACE_URL,'audit-notion-'+str(i)))

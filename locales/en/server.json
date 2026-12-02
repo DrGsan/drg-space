@@ -1251,7 +1251,7 @@
   "notionUnavailable": "Notion is temporarily unavailable. The request will be retried later.",
   "notionInvalidRequest": "Unable to process the Notion request.",
   "notionInvalidPage": "Enter a Notion page link or its ID.",
-  "notionWriteForbidden": "Writing to Notion is not allowed for this connection.",
+  "notionWriteForbidden": "Notion sync is read-only.",
   "notionWriteUncertain": "Notion did not confirm the write result. Automatic resubmission is stopped.",
   "notionRateLimited": "Notion rate limited requests. Sync will continue after its requested pause.",
   "notionAuthorizationExpired": "Reconnect Notion: the authorization is no longer valid.",

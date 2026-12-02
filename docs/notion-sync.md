@@ -22,10 +22,8 @@ The owner connects a workspace, selects an accessible page from the searchable t
 
 A new connection creates a new personal copy. Existing unrelated imports are not automatically linked. Read-only mode follows Notion changes and prevents editing the linked copy. Its root can be ordered locally without changing the Notion hierarchy.
 
-## Experimental writes and recovery
+## Recovering a page
 
-Two-way writing is disabled by default and requires the explicit switch for that connection. OAuth write capability alone does not authorize outbound changes. Supported block operations remain narrower than arbitrary Notion editing; pages, databases and attachments are not silently deleted.
-
-Concurrent or uncertain writes stop for review. Recovery lets the owner compare versions, choose a direction and optionally preserve the replaced version as an independent copy. Unsupported reverse changes are explained instead of forced.
+Review the local and Notion versions before restoring a page from Notion. By default, Space saves the current local version as an independent note that you can edit. You can also create an editable copy directly from any linked note.
 
 Removing access or a source page stops the connection without deleting the local copy. File failures identify the page, resource and reason, with bounded retries. Icons and covers may retain the last good resource with a warning. Incomplete content is not reported as a complete transfer. See [import formats](note-import-formats.md).
