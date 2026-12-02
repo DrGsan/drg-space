@@ -42,12 +42,6 @@ class CopyPage(BaseModel):
     note_id:str=Field(min_length=16,max_length=16)
     as_duplicate:bool=Field(default=False,strict=True)
 
-class Experimental(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    enabled:bool=Field(strict=True)
-    version:int=Field(ge=1)
-    connection_id:str|None=Field(default=None,max_length=80)
-
 class Resolve(BaseModel):
     model_config=ConfigDict(extra='forbid')
     note_id:str=Field(min_length=16,max_length=16)
@@ -127,8 +121,9 @@ def create_notion_sync_router(service,ready,rate,fail,administrator=None):
         return await blocking(run,independent,service,s['user_id'],data.note_id,as_duplicate=data.as_duplicate)
 
     @r.post('/api/account/notion-sync/roots/{rid}/experimental')
-    def experimental(rid:str,data:Experimental,request:Request):
-        return run(service.experimental,ready(request)['user_id'],rid,data.version,data.enabled,data.connection_id)
+    def retired_experimental(rid:str,request:Request):
+        ready(request)
+        fail(410,message('notionWriteForbidden'))
 
     @r.get('/api/account/notion-sync/roots/{rid}/conflict')
     async def conflict(rid:str,request:Request,refresh:bool=True):return await blocking(run,service.review_conflict,ready(request)['user_id'],rid,refresh)

@@ -2,6 +2,13 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.4.3] — 2026-12-03 — Read-only Notion sync
+
+- Notion sync is now read-only. Linked notes still receive updates from Notion and can be copied into an editable note in Space.
+- Recovery restores the Notion version and can preserve the current local version as an independent note.
+
+- **Installation:** Rebuild the app with your existing Compose configuration and data volumes.
+
 ## [5.4.2] — 2026-12-01 — Shared note recovery
 
 - Shared notes show their text while the collaborative editor connects and recover when connectivity returns.

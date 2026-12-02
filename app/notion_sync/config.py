@@ -25,9 +25,6 @@ class NotionConfig:
         except ValueError:return False
         return bool(self.enabled and self.client_id and self.client_secret and p.scheme=='https' and p.hostname and not p.username and not p.password and not p.query and not p.fragment)
 
-    @property
-    def write_configured(self):return self.configured
-
     def credentials(self,kind):
         if kind in ('read','write') and self.configured:return self.client_id,self.client_secret
         raise ValueError('notionNotConfigured')

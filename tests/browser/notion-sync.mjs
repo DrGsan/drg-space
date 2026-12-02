@@ -118,7 +118,7 @@ try{
  for(const width of [390,320]){
   await page.setViewportSize({width,height:844});await page.screenshot({path:`artifacts/drg-62/after-webapp-linked-${width}.png`});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);if(width===390)await page.screenshot({path:'artifacts/drg-62/after-webapp-icon-warning.png'});
-  await openBadge('.notion-source-banner');await page.locator('[data-sync-manage]').click();const d=page.getByRole('dialog').last();await expect(d.locator('[data-sync-action=pause]')).toBeVisible();
+  await openBadge('.notion-source-banner');await page.locator('[data-sync-manage]').click();const d=page.getByRole('dialog').last();await expect(d.locator('[data-sync-action=pause]')).toBeVisible();await expect(d.locator('[data-sync-experiment]')).toHaveCount(0);
   await d.screenshot({path:`artifacts/drg-62/after-webapp-connect-${width}.png`});
   await d.getByRole('button',{name:'Закрыть',exact:true}).click();const before=requests.length;await page.waitForTimeout(2200);expect(requests.length).toBe(before);
  }
@@ -126,7 +126,7 @@ try{
  await page.setViewportSize({width:1280,height:900});
  // Recovery always requires a fresh, page-scoped review. Opening it is read-only.
  await page.route('**/api/account/notion-sync',async route=>{
-  const response=await route.fetch(),body=await response.json();body.roots=body.roots.map(root=>root.id===linkedRoot.id?{...root,status:'paused',mode:'duplex'}:root);await route.fulfill({response,json:body});
+  const response=await route.fetch(),body=await response.json();body.roots=body.roots.map(root=>root.id===linkedRoot.id?{...root,status:'paused',mode:'pull'}:root);await route.fulfill({response,json:body});
  });
  let failFresh=true,recoveryReads=0;const decisions=[];
  await page.route('**/recovery*',async route=>{
@@ -137,23 +137,23 @@ try{
   recoveryReads++;await new Promise(r=>setTimeout(r,300));
   if(failFresh){await route.fulfill({status:503,json:{detail:'Notion временно недоступен'}});return;}
   const blocked=new URL(route.request().url()).searchParams.get('note_id')==='blocked-note-001';
-  await route.fulfill({json:{pages:[{note_id:linkedRoot.note_id,title:'Test'},{note_id:'blocked-note-001',title:'Mac — неподдерживаемая структура'}],note_id:blocked?'blocked-note-001':linkedRoot.note_id,title:'Test',local:'Оставим только это\nНовая запись\nПроверка связей',remote:'Оставим только это\nТекст из Notion',can_push:!blocked,push_reason:blocked?'notionUnsupportedWrite':'',hash:'b'.repeat(64),local_hash:'a'.repeat(64),note_version:10,version:linkedRoot.version}});
+  await route.fulfill({json:{pages:[{note_id:linkedRoot.note_id,title:'Test'},{note_id:'blocked-note-001',title:'Mac — неподдерживаемая структура'}],note_id:blocked?'blocked-note-001':linkedRoot.note_id,title:'Test',local:'Оставим только это\nНовая запись\nПроверка связей',remote:'Оставим только это\nТекст из Notion',hash:'b'.repeat(64),local_hash:'a'.repeat(64),note_version:10,version:linkedRoot.version}});
  });
  await openBadge('.notion-source-banner');await page.locator('[data-sync-manage]').click();await page.getByRole('dialog').last().locator('[data-sync-conflict]').click();
  const comparison=page.getByRole('dialog').last();
  await expect(comparison.locator('[data-conflict-error]')).toContainText('Notion временно недоступен');expect(decisions).toHaveLength(0);
- failFresh=false;await comparison.locator('[data-review-retry]').click();await expect(comparison.locator('pre').last()).toContainText('Текст из Notion');await expect(comparison.locator('[data-accept-source]')).toBeEnabled();await expect(comparison.locator('[data-send-local]')).toBeEnabled();
+ failFresh=false;await comparison.locator('[data-review-retry]').click();await expect(comparison.locator('pre').last()).toContainText('Текст из Notion');await expect(comparison.locator('[data-accept-source]')).toBeEnabled();await expect(comparison.locator('[data-send-local]')).toHaveCount(0);
  await expect(comparison.locator('[data-keep-copy]')).toBeChecked();
  await comparison.screenshot({path:'artifacts/drg-62/after-web-recovery.png'});
  await page.setViewportSize({width:390,height:1000});await comparison.screenshot({path:'artifacts/drg-62/after-webapp-recovery.png'});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await comparison.locator('[data-recovery-page]').selectOption('blocked-note-001');await expect(comparison.locator('[data-send-local]')).toBeDisabled();await expect(comparison.locator('[data-accept-source]')).toBeEnabled();
+ await comparison.locator('[data-recovery-page]').selectOption('blocked-note-001');await expect(comparison.locator('[data-send-local]')).toHaveCount(0);await expect(comparison.locator('[data-accept-source]')).toBeEnabled();
  await comparison.screenshot({path:'artifacts/drg-62/after-webapp-recovery-blocked.png'});
- await comparison.locator('[data-recovery-page]').selectOption(linkedRoot.note_id);await expect(comparison.locator('[data-send-local]')).toBeEnabled();
+ await comparison.locator('[data-recovery-page]').selectOption(linkedRoot.note_id);await expect(comparison.locator('[data-send-local]')).toHaveCount(0);
  await comparison.locator('[data-keep-copy]').uncheck();await comparison.locator('[data-reload-review]').click();await expect(comparison.locator('[data-keep-copy]')).not.toBeChecked();
  const reads=recoveryReads;await page.waitForTimeout(2200);expect(recoveryReads).toBe(reads);expect(decisions).toHaveLength(0);
- await comparison.locator('[data-accept-source]').click();await expect(comparison.getByRole('status')).toContainText('Выбранная страница восстановлена');expect(decisions[0].direction).toBe('pull');expect(decisions[0].keep_copy).toBe(false);expect(await comparison.locator('a').count()).toBe(0);
+ await comparison.locator('[data-accept-source]').click();await expect(comparison.getByRole('status')).toContainText('Страница восстановлена из Notion');expect(decisions[0].direction).toBe('pull');expect(decisions[0].keep_copy).toBe(false);expect(await comparison.locator('a').count()).toBe(0);
  await comparison.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('dialog').last().locator('[data-sync-conflict]').click();
- const send=page.getByRole('dialog').last();await expect(send.locator('[data-send-local]')).toBeEnabled();await expect(send.locator('[data-keep-copy]')).toBeChecked();await send.locator('[data-send-local]').click();await expect(send.locator('a')).toBeVisible();expect(decisions[1].direction).toBe('push');expect(decisions[1].keep_copy).toBe(true);
+ const send=page.getByRole('dialog').last();await expect(send.locator('[data-send-local]')).toHaveCount(0);await expect(send.locator('[data-keep-copy]')).toBeChecked();await send.locator('[data-accept-source]').click();await expect(send.locator('a')).toBeVisible();expect(decisions[1].direction).toBe('pull');expect(decisions[1].keep_copy).toBe(true);
  await send.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('dialog').last().getByRole('button',{name:'Закрыть',exact:true}).click();await page.setViewportSize({width:1280,height:900});
  await page.unrouteAll({behavior:'wait'});
  await page.reload();await expect(page.locator('.notion-source-banner')).toBeVisible();

@@ -64,6 +64,41 @@ class SyncService:
         self.worker_id=secrets.token_urlsafe(12)
         self.batch_seconds=5
 
+    def retire_outbound(self):
+        """Park changes made by older clients until the owner can keep a copy."""
+        with self.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            roots=c.execute("""SELECT id,mode,status,payload FROM notion_roots r
+                WHERE mode!='pull' OR EXISTS (
+                    SELECT 1 FROM notion_jobs j WHERE j.root_id=r.id AND j.direction='push'
+                )""").fetchall()
+            for root in roots:
+                rid=root['id']
+                pending={row[0] for row in c.execute("SELECT entity_id FROM notion_jobs WHERE root_id=? AND direction='push'",(rid,))}
+                conflicted=False
+                pages=c.execute("""SELECT p.id AS link_id,p.notion_id,p.status AS link_status,p.payload AS link_payload,n.*
+                    FROM notion_pages p JOIN notes n ON n.id=p.note_id WHERE p.root_id=?""",(rid,)).fetchall()
+                for page in pages:
+                    value=json.loads(page['link_payload'])
+                    changed=value.get('local_hash') not in (None,local_hash(page))
+                    preserve=(root['status']!='detached' and page['deleted'] is None and value.get('source') and
+                              (changed or page['notion_id'] in pending or value.get('outbound') or page['link_status']=='conflict'))
+                    value.pop('baseline',None)
+                    value.pop('outbound',None)
+                    status='conflict' if preserve else page['link_status']
+                    conflicted=conflicted or bool(preserve)
+                    c.execute('UPDATE notion_pages SET status=?,writable=0,payload=? WHERE id=?',(status,dump(value),page['link_id']))
+                payload=json.loads(root['payload'])
+                payload.pop('write_connection_id',None)
+                if payload.get('error') in ('notionUnsupportedWrite','notionWriteAccessRequired','notionWriteUncertain'):
+                    payload.pop('error',None)
+                    payload.pop('error_params',None)
+                if conflicted:payload['has_conflict']=True
+                status='conflict' if conflicted else root['status']
+                c.execute("UPDATE notion_roots SET mode='pull',status=?,payload=?,version=version+1 WHERE id=?",
+                          (status,dump(payload),rid))
+                c.execute("DELETE FROM notion_jobs WHERE root_id=? AND direction='push'",(rid,))
+
     def recover_icons(self,after='',limit=100):
         """Repair older snapshots in bounded local batches, without API scans.
 
@@ -106,10 +141,7 @@ class SyncService:
             if linked:
                 totals={row['root_id']:row['pages'] for row in c.execute('SELECT root_id,COUNT(*) AS pages FROM notion_pages WHERE root_id IN ('+','.join('?' for _ in linked)+') GROUP BY root_id',tuple(linked)).fetchall()}
             roots=[self.describe(c,row,pending_pages=counts.get(row['id'],0),page_count=totals.get(row['id'],0)) for row in rows]
-        if self.config.write_configured and any(root['status']=='conflict' and root['mode']=='duplex' for root in roots):
-            from app.notion_sync.outbound import recover_completed
-            if recover_completed(self,uid):return self.status(uid)
-        return {'configured':self.config.configured,'write_configured':self.config.write_configured,'connections':connections,'roots':roots}
+        return {'configured':self.config.configured,'write_configured':False,'connections':connections,'roots':roots}
 
     def describe(self,c,row,*,pending_pages=None,page_count=None):
         payload=json.loads(row['payload'])
@@ -312,36 +344,7 @@ class SyncService:
         # only; normal reconciliation discovers newly added children later.
         return next(iter(read_subtree(client,entity,known_ids=known,parent_id=parent,root_kind=kind,root_raw=raw,root_properties=fields(parent),descend=False).values()))
 
-    def experimental(self,uid,identity,version,enabled,write_connection=None):
-        with self.db() as c:
-            c.execute('BEGIN IMMEDIATE');root=self.owned(c,identity,uid)
-            if root['version']!=version:raise NotionError('notionLinkChanged',409)
-            payload=json.loads(root['payload']);stamp=int(self.clock())
-            retry=bool(enabled and root['status']=='paused' and payload.get('error') in ('notionUnsupportedWrite','notionWriteAccessRequired') and c.execute("SELECT 1 FROM notion_jobs WHERE root_id=? AND direction='push'",(identity,)).fetchone())
-            if root['status']!='active' and not retry:raise NotionError('notionConnectionPaused',409)
-            if enabled:
-                if not self.config.write_configured:raise NotionError('notionWriteForbidden',403)
-                if write_connection not in (None,root['connection_id']):raise NotionError('notionWriteForbidden',403)
-                grant=c.execute("SELECT 1 FROM notion_connections WHERE id=? AND user_id=? AND kind='read' AND status='active'",(root['connection_id'],uid)).fetchone()
-                if not grant:raise NotionError('notionWriteForbidden',403)
-                payload.pop('write_connection_id',None)
-                if retry:
-                    payload.pop('error',None)
-                    c.execute("UPDATE notion_jobs SET due=?,attempts=0,error='' WHERE root_id=? AND direction='push'",(stamp,identity))
-                c.execute("UPDATE notion_roots SET mode='duplex',status='active',payload=?,updated=?,version=version+1 WHERE id=?",(dump(payload),stamp,identity))
-                access.write_enabled()
-            else:
-                # Unsent local edits are retained. Resuming the incoming link
-                # subsequently detects divergence and asks for a choice.
-                pending=c.execute("SELECT 1 FROM notion_jobs WHERE root_id=? AND direction='push' LIMIT 1",(identity,)).fetchone()
-                c.execute("UPDATE notion_roots SET mode='pull',status=?,updated=?,version=version+1 WHERE id=?",('paused' if pending else 'active',stamp,identity))
-                c.execute("DELETE FROM notion_jobs WHERE root_id=? AND direction='push'",(identity,))
-            if not retry:c.execute('UPDATE notes SET version=version+1,updated=? WHERE id IN (SELECT note_id FROM notion_pages WHERE root_id=?)',(stamp,identity))
-            return self.describe(c,self.owned(c,identity,uid))
-
     def review_conflict(self,uid,identity,refresh=True):
-        from app.notion_sync.outbound import recover_completed
-        recover_completed(self,uid)
         with self.db() as c:
             root=dict(self.owned(c,identity,uid))
             link=c.execute("SELECT * FROM notion_pages WHERE root_id=? AND status='conflict' ORDER BY updated,id LIMIT 1",(identity,)).fetchone()
@@ -404,7 +407,7 @@ class SyncService:
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE');root=self.owned(c,identity,uid)
             if root['version']!=version:raise NotionError('notionLinkChanged',409)
-            stamp=int(self.clock());retry_write=False
+            stamp=int(self.clock())
             if action=='cancel':
                 if root['note_id']:raise NotionError('notionInvalidRequest',409)
                 c.execute('DELETE FROM notion_roots WHERE id=?',(identity,));return {'ok':True}
@@ -427,22 +430,13 @@ class SyncService:
                 pending=c.execute("SELECT notion_id FROM notion_pages WHERE root_id=? AND status='importing'",(identity,)).fetchall()
                 status='importing' if pending else 'active' if root['note_id'] else 'scanning'
                 value=json.loads(root['payload'])
-                retry_write=root['mode']=='duplex' and bool(c.execute("SELECT 1 FROM notion_jobs WHERE root_id=? AND direction='push'",(identity,)).fetchone())
-                if retry_write:
-                    grant=c.execute("SELECT 1 FROM notion_connections WHERE id=? AND user_id=? AND kind='read' AND status='active'",(root['connection_id'],uid)).fetchone()
-                    if not self.config.write_configured or not grant:raise NotionError('notionWriteForbidden',403)
-                    c.execute("UPDATE notion_jobs SET due=?,attempts=0,error='' WHERE root_id=? AND direction='push'",(stamp,identity))
-                    value.pop('error',None);c.execute('UPDATE notion_roots SET payload=? WHERE id=?',(dump(value),identity))
-                    status='active'
                 if pending:
                     for page in pending:enqueue(c,identity,page['notion_id'],'import',stamp)
-                elif not retry_write:enqueue(c,identity,root['notion_id'],'pull' if root['note_id'] else 'scan',stamp)
+                else:enqueue(c,identity,root['notion_id'],'pull' if root['note_id'] else 'scan',stamp)
                 for source in decoration_sources(json.loads(root['payload'])):enqueue(c,identity,source,'cover',stamp,delay=900)
             else:raise NotionError('notionInvalidRequest',422)
             if root['status']=='detached' and action!='disconnect':raise NotionError('notionLinkUnavailable',409)
-            # Pause is not a revocation of the per-link checkbox. Keep unsent
-            # jobs dormant; all network mutations still require active+duplex.
-            c.execute('UPDATE notion_roots SET status=?,mode=?,updated=?,version=version+1 WHERE id=?',(status,'pull' if status=='detached' else root['mode'],stamp,identity))
+            c.execute('UPDATE notion_roots SET status=?,updated=?,version=version+1 WHERE id=?',(status,stamp,identity))
             if status=='detached':
                 from app.notion_sync.pending_assets import disconnect
                 disconnect(c,identity,uid,stamp)
@@ -450,7 +444,7 @@ class SyncService:
                 value=json.loads(c.execute('SELECT payload FROM notion_roots WHERE id=?',(identity,)).fetchone()[0])
                 if value.pop('asset_failures',None):c.execute('UPDATE notion_roots SET payload=? WHERE id=?',(dump(value),identity))
             elif status=='paused':
-                c.execute("DELETE FROM notion_jobs WHERE root_id=? AND direction!='push'",(identity,))
+                c.execute("DELETE FROM notion_jobs WHERE root_id=?",(identity,))
             if status=='detached':
                 # These are system-created placeholders, not copied revisions.
                 # Only untouched empty placeholders may be discarded; already
@@ -459,7 +453,7 @@ class SyncService:
                     if set(json.loads(page['payload']))-{'source_kind','refresh_required','source_unavailable'} or page['body'] or json.loads(page['blocks'] or '[]'):raise NotionError('notionLocalChanged',409)
                     c.execute('DELETE FROM notes WHERE id=?',(page['note_id'],))
                 c.execute('DELETE FROM notion_staging WHERE root_id=?',(identity,))
-            if not retry_write:c.execute('UPDATE notes SET version=version+1,updated=? WHERE id IN (SELECT note_id FROM notion_pages WHERE root_id=?)',(stamp,identity))
+            c.execute('UPDATE notes SET version=version+1,updated=? WHERE id IN (SELECT note_id FROM notion_pages WHERE root_id=?)',(stamp,identity))
             return self.describe(c,self.owned(c,identity,uid))
 
     def checkpoint(self,root,page):
@@ -497,7 +491,7 @@ class SyncService:
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
             # Selecting a parent of another active link would otherwise create
-            # multiple independent outbound writers for the same source page.
+            # duplicate linked copies for the same source page.
             from app.notion_sync import selection
             workspace=c.execute('SELECT workspace_id FROM notion_connections WHERE id=?',(root['connection_id'],)).fetchone()[0]
             selection.check(c,root['user_id'],workspace,set(pages),root['id'])
@@ -513,7 +507,7 @@ class SyncService:
             mapping={row['notion_id']:row['note_id'] for row in c.execute('SELECT notion_id,note_id FROM notion_pages WHERE root_id=?',(root['id'],)).fetchall()}
             baseline=local_hash(note);version=note['version']
         remote=remote_hash(page)
-        if recovery_version is None and link['status']=='active' and previous.get('remote_hash')==remote and not needs_synced_refresh(previous.get('source',{}).get('blocks',[])) and (root['mode']!='pull' or previous.get('render_revision',0)>=RENDER_REVISION) and not any(previous.get(kind+'_pending') and not previous.get(kind+'_blocked') and int(self.clock())>=previous.get(kind+'_retry_at',0) for kind in DECORATIONS):
+        if recovery_version is None and link['status']=='active' and previous.get('remote_hash')==remote and not needs_synced_refresh(previous.get('source',{}).get('blocks',[])) and previous.get('render_revision',0)>=RENDER_REVISION and not any(previous.get(kind+'_pending') and not previous.get(kind+'_blocked') and int(self.clock())>=previous.get(kind+'_retry_at',0) for kind in DECORATIONS):
             with self.db() as c:c.execute('UPDATE notion_pages SET remote_stamp=?,updated=? WHERE id=?',(page.raw.get('last_edited_time',''),int(self.clock()),link['id']))
             return
         if recovery_version is not None and version!=recovery_version:raise NotionError('notionLocalChanged',409)
@@ -578,7 +572,7 @@ class SyncService:
                     validate_values(page.values,fields,invalid)
                     c.execute('INSERT INTO database_records(note_id,database_id,properties) VALUES(?,?,?) ON CONFLICT(note_id) DO UPDATE SET database_id=excluded.database_id,properties=excluded.properties',(link['note_id'],mapping[page.parent],dump(page.values)))
                 saved=c.execute('SELECT * FROM notes WHERE id=?',(link['note_id'],)).fetchone()
-                value={'source':page.value(),'baseline':{key:json.loads(saved[key]) if key=='blocks' and saved[key] else saved[key] for key in ('title','blocks','icon','cover','parent_id')},'remote_hash':remote,'local_hash':local_hash(saved),'issues':page.issues+issues,'assets':assets.manifest,'render_revision':RENDER_REVISION}
+                value={'source':page.value(),'remote_hash':remote,'local_hash':local_hash(saved),'issues':page.issues+issues,'assets':assets.manifest,'render_revision':RENDER_REVISION}
                 from app.notion_sync.reports import record,REVISION
                 saved_root=c.execute('SELECT payload FROM notion_roots WHERE id=?',(root['id'],)).fetchone()
                 root_value=json.loads(saved_root[0])
@@ -607,8 +601,7 @@ class SyncService:
                         c.execute("DELETE FROM notion_jobs WHERE root_id=? AND direction='cover' AND entity_id=? AND lease_owner=''",(root['id'],page.id))
                     c.execute('UPDATE notion_roots SET payload=? WHERE id=?',(dump(root_value),root['id']))
                 if previous.get('block_map'):value['block_map']=previous['block_map']
-                writable=page.kind=='page' and page.raw.get('object')=='page' and not (page.raw.get('parent') or {}).get('data_source_id')
-                c.execute("UPDATE notion_pages SET status='active',writable=?,parent_id=?,payload=?,remote_stamp=?,note_version=?,updated=? WHERE id=?",(int(writable),page.parent,dump(value),page.raw.get('last_edited_time',''),saved['version'],int(self.clock()),link['id']))
+                c.execute("UPDATE notion_pages SET status='active',parent_id=?,payload=?,remote_stamp=?,note_version=?,updated=? WHERE id=?",(page.parent,dump(value),page.raw.get('last_edited_time',''),saved['version'],int(self.clock()),link['id']))
                 if assets.has_checkpoint or previous.get('pending_assets'):
                     from app.notion_sync.pending_assets import published
                     published(c,link['note_id'])
@@ -653,12 +646,8 @@ class SyncService:
             root=dict(c.execute('SELECT * FROM notion_roots WHERE id=?',(job['root_id'],)).fetchone())
         client=None
         try:
-            if job['direction']=='push':
-                from app.notion_sync.outbound import push
-                push(self,root,job)
-            else:client=self.connections.client(root['connection_id'],request_check=lambda:self.check_job(root,job))
-            if job['direction']=='push':pass
-            elif job['direction']=='scan':self.scan(root,client)
+            client=self.connections.client(root['connection_id'],request_check=lambda:self.check_job(root,job))
+            if job['direction']=='scan':self.scan(root,client)
             elif job['direction']=='import':
                 self.apply(root,self.import_page(root,client,job['entity_id'],job['attempts']))
             elif job['direction']=='pull':self.pull(root,client,job['entity_id'])

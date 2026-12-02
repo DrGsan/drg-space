@@ -38,7 +38,7 @@ def old_rendition(mapping):
         db.execute('UPDATE notes SET blocks=? WHERE id=?',(dump(blocks),note['id']))
         note=dict(db.execute('SELECT * FROM notes WHERE id=?',(note['id'],)).fetchone())
         row=db.execute('SELECT payload FROM notion_pages WHERE note_id=?',(note['id'],)).fetchone();payload=json.loads(row['payload']);payload.pop('render_revision',None)
-        payload['local_hash']=local_hash(note);payload['baseline']['blocks']=blocks
+        payload['local_hash']=local_hash(note)
         db.execute('UPDATE notion_pages SET payload=? WHERE note_id=?',(dump(payload),note['id']))
         return note,payload
 

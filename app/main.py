@@ -638,7 +638,8 @@ from app.notion_sync.service import SyncService
 from app.notion_sync.access import prepare as prepare_notion_access
 from app.modules.notion_sync import create_notion_sync_router
 notion_sync_service=SyncService(db,NotionConfig.from_env(PUBLIC_URL),DATA,PUBLIC_URL,catalog_secret=APP_SECRET)
-prepare_notion_access(db,notion_sync_service.config.configured,notion_sync_service.config.write_configured)
+notion_sync_service.retire_outbound()
+prepare_notion_access(db,notion_sync_service.config.configured)
 app.include_router(create_notion_sync_router(notion_sync_service,notes_ready,rate,fail,administrator))
 
 def expiry(duration,unit):

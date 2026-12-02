@@ -24,11 +24,11 @@ def isolated_view_budget():
 def test_read_view_endpoints_do_not_expand_write_capabilities():
     mutations=[];requests=[]
     def respond(request):requests.append(request);return httpx.Response(200,json={})
-    client=NotionClient('test',before_request=mutations.append,transport=httpx.MockTransport(respond))
+    client=NotionClient('test',before_request=lambda:mutations.append("read"),transport=httpx.MockTransport(respond))
     try:
         client.request('GET','/v1/views?database_id='+DATABASE)
         client.request('GET','/v1/views/'+VIEW)
-        assert mutations==[False,False]
+        assert mutations==["read","read"]
         for method,path in [('POST','/v1/views'),('PATCH','/v1/views/'+VIEW),('DELETE','/v1/views/'+VIEW)]:
             with pytest.raises(NotionError,match='notionWriteForbidden'):client.request(method,path,{})
         assert len(requests)==2

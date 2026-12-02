@@ -653,7 +653,7 @@ def test_custom_emoji_import_change_reuse_and_legacy_recovery_without_remote_edi
     with m.db() as db:
         row=db.execute('SELECT id,payload FROM notion_pages WHERE notion_id=?',(ROOT,)).fetchone()
         legacy=json.loads(row['payload'])
-        legacy['assets'].pop('decoration:icon');legacy['baseline']['icon']='📄'
+        legacy['assets'].pop('decoration:icon')
         from app.notion_sync.service import local_hash,remote_hash
         from app.notion_sync.snapshot import PageSnapshot
         # Preserve custom_emoji's old type while emulating its empty URL hash.

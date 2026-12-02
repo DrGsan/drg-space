@@ -10,9 +10,9 @@ def test_optional_configuration_never_requires_credentials_or_enables_write(monk
     for name in ('NOTION_SYNC_ENABLED','NOTION_OAUTH_CLIENT_ID','NOTION_OAUTH_CLIENT_SECRET','NOTION_OAUTH_REDIRECT_URI'):
         monkeypatch.delenv(name,raising=False)
     config=NotionConfig.from_env('https://example.com')
-    assert not config.configured and not config.write_configured
+    assert not config.configured
     config=NotionConfig(True,'read','secret',redirect_uri='https://example.com/api/notion-sync/oauth/callback')
-    assert config.configured and config.write_configured
+    assert config.configured
     assert config.credentials('read')==config.credentials('write')
     assert not NotionConfig(True,'read','secret',redirect_uri='http://example.com/callback').configured
 
@@ -29,19 +29,6 @@ def test_read_client_rejects_all_content_writes_before_sending_but_allows_query_
         client.request('POST','/v1/data_sources/'+ID+'/query',{})
         assert len(requests)==2
     finally:client.close()
-
-
-def test_readonly_and_uncertain_write_errors_are_not_retried_or_leaked():
-    requests=[]
-    def respond(request):requests.append(request);return httpx.Response(503,json={'message':'secret provider response with credentials'})
-    for write in (False,True):
-        client=NotionClient('private-test-token',write=write,transport=httpx.MockTransport(respond))
-        try:
-            with pytest.raises(NotionError) as error:client.request('PATCH' if write else 'GET','/v1/blocks/'+ID,{} if write else None)
-            assert error.value.code==('notionWriteUncertain' if write else 'notionUnavailable')
-            assert 'secret' not in str(error.value) and 'private-test-token' not in str(error.value)
-        finally:client.close()
-    assert len(requests)==2
 
 
 def test_provider_retry_after_is_preserved_for_durable_queue():

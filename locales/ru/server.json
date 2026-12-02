@@ -1251,7 +1251,7 @@
   "notionUnavailable": "Notion временно недоступен. Повторим запрос позже.",
   "notionInvalidRequest": "Не удалось обработать запрос к Notion.",
   "notionInvalidPage": "Вставьте ссылку на страницу Notion или её идентификатор.",
-  "notionWriteForbidden": "Запись в Notion для этой связи запрещена.",
+  "notionWriteForbidden": "Связь с Notion доступна только для чтения.",
   "notionWriteUncertain": "Notion не подтвердил результат записи. Автоматическая повторная отправка остановлена.",
   "notionRateLimited": "Notion ограничил частоту запросов. Продолжим после указанной им паузы.",
   "notionAuthorizationExpired": "Подключите Notion повторно: разрешение больше не действует.",

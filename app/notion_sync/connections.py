@@ -72,7 +72,7 @@ class Connections:
         if type(expires) in (int,float) and expires>0:result['expires']=int(self.clock()+expires)
         return result
 
-    def client(self,identity,*,mutation_check=None,request_check=None):
+    def client(self,identity,*,request_check=None):
         """Refreshing a rotating token is serialized across all local workers."""
         with self.db() as c:row=c.execute('SELECT n.*,u.role AS owner_role FROM notion_connections n JOIN users u ON u.id=n.user_id WHERE n.id=?',(identity,)).fetchone()
         if row and row['owner_role']!='owner':raise NotionError('notionAccessDenied',403)
@@ -94,14 +94,10 @@ class Connections:
                         raise NotionError('notionAuthorizationExpired',401) from None
                     payload={**payload,**self._payload(grant)}
                     with self.db() as c:c.execute('UPDATE notion_connections SET payload=?,updated=? WHERE id=?',(dump(payload),int(self.clock()),identity))
-        def before(mutation):
-            if mutation:
-                if mutation_check is None:raise NotionError('notionWriteForbidden',403)
-                mutation_check()
+        def before():
             self.reserve(identity,row['workspace_id'])
-            if mutation:mutation_check()
             if request_check:request_check()
-        client=NotionClient(payload['access_token'],write=mutation_check is not None,transport=self.transport,before_request=before)
+        client=NotionClient(payload['access_token'],transport=self.transport,before_request=before)
         client.grant_digest=grant_digest(payload)
         return client
 

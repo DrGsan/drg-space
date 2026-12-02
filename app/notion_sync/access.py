@@ -1,27 +1,18 @@
 """Linked copies remain protected even when server integration is disabled."""
 import json
-import time
-from app.notion_sync.state import enqueue
 _CHECK_LINKS=True
 _AVAILABLE=False
-_WRITE_AVAILABLE=False
 
 
-def prepare(db,configured,write=False):
-    global _CHECK_LINKS,_AVAILABLE,_WRITE_AVAILABLE
+def prepare(db,configured):
+    global _CHECK_LINKS,_AVAILABLE
     _AVAILABLE=bool(configured)
-    _WRITE_AVAILABLE=bool(configured and write)
     with db() as c:_CHECK_LINKS=bool(configured or c.execute('SELECT 1 FROM notion_pages LIMIT 1').fetchone())
 
 
 def enabled():
     global _CHECK_LINKS,_AVAILABLE
     _CHECK_LINKS=True;_AVAILABLE=True
-
-def write_enabled():
-    global _WRITE_AVAILABLE
-    _WRITE_AVAILABLE=True
-
 
 def preload(c,notes):
     if not _CHECK_LINKS:return
@@ -30,7 +21,7 @@ def preload(c,notes):
     if not identities:return
     for start in range(0,len(identities),200):
         batch=identities[start:start+200]
-        rows=c.execute('SELECT p.note_id,p.notion_id,COALESCE(CASE WHEN d.note_id IS NOT NULL THEN p.parent_id END,p.notion_id) AS source_notion_id,p.status AS page_status,p.writable,r.id AS root_id,r.user_id AS owner_id,r.note_id AS root_note_id,r.mode,r.status,r.updated,u.role AS owner_role FROM notion_pages p JOIN notion_roots r ON r.id=p.root_id JOIN users u ON u.id=r.user_id LEFT JOIN note_databases d ON d.note_id=p.note_id WHERE p.note_id IN ('+','.join('?' for _ in batch)+')',tuple(batch)).fetchall()
+        rows=c.execute('SELECT p.note_id,p.notion_id,COALESCE(CASE WHEN d.note_id IS NOT NULL THEN p.parent_id END,p.notion_id) AS source_notion_id,p.status AS page_status,r.id AS root_id,r.user_id AS owner_id,r.note_id AS root_note_id,r.mode,r.status,r.updated,u.role AS owner_role FROM notion_pages p JOIN notion_roots r ON r.id=p.root_id JOIN users u ON u.id=r.user_id LEFT JOIN note_databases d ON d.note_id=p.note_id WHERE p.note_id IN ('+','.join('?' for _ in batch)+')',tuple(batch)).fetchall()
         cache.update({identity:None for identity in batch});cache.update({row['note_id']:dict(row) for row in rows})
     root_cache=getattr(c,'notion_sync_root_pending',{})
     warnings=getattr(c,'notion_sync_cover_warnings',{})
@@ -71,7 +62,7 @@ def info(c,n):
 
 def readonly(c,n):
     value=info(c,n)
-    return bool(value and value['status']!='detached' and (value['owner_role']!='owner' or not _AVAILABLE or not _WRITE_AVAILABLE or not value['writable'] or value['mode']!='duplex' or value['status']!='active' or value['page_status']!='active'))
+    return bool(value and value['status']!='detached')
 
 
 def pending(c,n):
@@ -85,14 +76,9 @@ def can_reorder(c,n,uid):
 
 
 def require_writable(c,n,fail):
-    value=info(c,n)
-    if not value or value['status']=='detached':return
     if readonly(c,n):
         from app.i18n import message
         fail(423,message('notionCopyReadOnly'))
-    # The same transaction as the actual mutation owns this intent. A failed
-    # version/ACL check rolls the job back; retries coalesce by source page ID.
-    enqueue(c,value['root_id'],value['notion_id'],'push',int(time.time()),delay=2)
 
 
 def serialized(c,n):
@@ -100,4 +86,4 @@ def serialized(c,n):
     if not value or value['status']=='detached':return None
     status=value['status']
     if status=='active' and value['page_status']=='unavailable':status='unavailable'
-    return {**{key:item for key,item in value.items() if key not in ('owner_id','owner_role','root_note_id','source_notion_id')},'can_reorder':can_reorder(c,n,n['user_id']),'status':status if _AVAILABLE and value['owner_role']=='owner' else 'paused','read_only':readonly(c,n),'source_url':'https://www.notion.so/'+value['source_notion_id'].replace('-','')}
+    return {**{key:item for key,item in value.items() if key not in ('owner_id','owner_role','root_note_id','source_notion_id')},'can_reorder':can_reorder(c,n,n['user_id']),'status':status if _AVAILABLE and value['owner_role']=='owner' else 'paused','read_only':True,'mode':'pull','writable':False,'source_url':'https://www.notion.so/'+value['source_notion_id'].replace('-','')}
