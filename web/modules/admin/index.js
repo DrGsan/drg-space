@@ -64,8 +64,37 @@ function mountAdminContent(host,ctx){
       $('[data-admin-profile]',row)?.addEventListener('click',()=>{close();managedAccount(ctx,{user,families:result.families,reload});});
       $('[data-admin-set-password]',row)?.addEventListener('click',()=>{close();managedPassword(ctx,user);});
       $('[data-admin-quota]',row)?.addEventListener('click',()=>{close();
-        const el=ctx.modal(`<h2>${tHtml("admin:quota2", {value0:(esc(user.login))})}</h2><form data-quota-form><label class=check-label><input name=unlimited type=checkbox ${user.quota.limit_bytes===null?'checked':''}>${tHtml("admin:noStorageLimit")}</label><label>${tHtml("admin:storageGb")}<input name=gb type=number min=0 step=0.1 max=102400 value="${(user.quota.limit_bytes??1073741824)/1073741824}"></label><p class=hint>${tHtml("admin:ifTheNewQuotaIsSmallerThanThe")}</p><button class=primary>${tHtml("admin:saveQuota")}</button></form>`);
-        formBind($('[data-quota-form]',el),async f=>{await ctx.api('/admin/users/'+user.id+'/quota','PUT',{limit_bytes:f.get('unlimited')?null:Math.round(Number(f.get('gb'))*1073741824)});$('.modal-close',el).click();await reload();});
+        const gib = 1024 ** 3;
+        const limit = user.quota.limit_bytes;
+        const el = ctx.modal(`<h2>${tHtml('admin:quota2', {value0:esc(user.login)})}</h2>
+          <form data-quota-form>
+            <fieldset class="admin-quota-modes">
+              <legend>${tHtml('admin:quotaMode')}</legend>
+              <label class="check-label"><input name="mode" type="radio" value="limited" ${limit === null ? '' : 'checked'}>${tHtml('admin:quotaLimited')}</label>
+              <label class="check-label"><input name="mode" type="radio" value="unlimited" ${limit === null ? 'checked' : ''}>${tHtml('admin:noStorageLimit')}</label>
+            </fieldset>
+            <label data-quota-amount>${tHtml('admin:storageGb')}<input name="gb" type="number" min="0" step="any" max="102400" value="${limit === null ? '' : limit / gib}" required></label>
+            <p class="hint">${tHtml('admin:ifTheNewQuotaIsSmallerThanThe')}</p>
+            <button type="submit" class="primary">${tHtml('admin:saveQuota')}</button>
+          </form>`);
+        const form = $('[data-quota-form]',el);
+        const amount = form.elements.gb;
+        const updateMode = () => {
+          const limited = form.elements.mode.value === 'limited';
+          amount.disabled = !limited;
+          $('[data-quota-amount]',form).hidden = !limited;
+        };
+        form.addEventListener('change',updateMode);
+        updateMode();
+        formBind(form,async values=>{
+          const limit_bytes = values.get('mode') === 'unlimited' ? null : Math.round(amount.valueAsNumber * gib);
+          if (limit_bytes !== null && !Number.isSafeInteger(limit_bytes)) throw new Error(tText('admin:quotaEnterAmount'));
+          const saved = await ctx.api('/admin/users/'+user.id+'/quota','PUT',{limit_bytes});
+          $('.modal-close',el).click();
+          ctx.toast(saved.limit_bytes === null ? tText('admin:quotaUnlimitedSaved')
+            : tText('admin:quotaLimitSaved', {value0:bytes(saved.limit_bytes)}));
+          await reload();
+        });
       });
       $('[data-admin-password]',row)?.addEventListener('click',()=>{close();user.current?ctx.navigate('security'):action(user,'password');});
       $('[data-admin-2fa]',row)?.addEventListener('click',()=>{close();action(user,'2fa');});
