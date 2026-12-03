@@ -45,7 +45,7 @@ class ChangeRole(AdminProof):
     previous_role:Literal['admin','member']
 
 class ChangeQuota(AdminProof):
-    limit_bytes:int|None=Field(default=None,ge=0,le=100*1024**4)
+    limit_bytes:int|None=Field(ge=0,le=100*1024**4)
 class ChangePassword(AdminProof):
     password:NewPassword
 class UserAction(AdminProof):

@@ -212,11 +212,21 @@ def test_file_quota_atomic_on_upload_notes_and_replacements_and_admin_control():
     assert g.get('/api/files/'+allowed['id']+'/content').content==b'a'*50
     with m.db() as d:expected_usage=usage(d,uid)
     assert g.get('/api/account/storage').json()['used_bytes']==expected_usage
-    c.put('/api/admin/users/'+uid+'/quota',json={'admin_password':'Owner-password-123','limit_bytes':0})
+    endpoint='/api/admin/users/'+uid+'/quota'
+    assert c.put(endpoint,json={'admin_password':'Owner-password-123'}).status_code==422
+    assert c.put(endpoint,json={'admin_password':'Owner-password-123','limit_bytes':''}).status_code==422
+    assert g.get('/api/account/storage').json()['limit_bytes']==initial+200
+    assert c.put(endpoint,json={'admin_password':'Owner-password-123','limit_bytes':0}).json()['limit_bytes']==0
+    assert g.get('/api/files/'+allowed['id']+'/content').content==b'a'*50
+    assert g.post('/api/files/upload?name=blocked.txt',content=b'x').status_code==413
     assert g.delete('/api/files/'+allowed['id']).status_code==200
     assert g.get('/api/me').status_code==200
-    c.put('/api/admin/users/'+uid+'/quota',json={'admin_password':'Owner-password-123','limit_bytes':None})
+    assert c.put(endpoint,json={'admin_password':'Owner-password-123','limit_bytes':None}).json()['limit_bytes'] is None
     assert upload(g,body=b'c'*1000)['size']==1000
+    for gib in (10,1):
+        limit=gib*1024**3
+        assert c.put(endpoint,json={'admin_password':'Owner-password-123','limit_bytes':limit}).json()['limit_bytes']==limit
+        assert g.get('/api/account/storage').json()['limit_bytes']==limit
 
 
 def test_file_share_read_edit_password_expiry_and_folder_boundary():

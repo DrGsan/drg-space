@@ -1,4 +1,6 @@
 {
+  "release5_4_6Title": "Clear storage quota controls",
+  "release5_4_6Change1": "Administrators can enter a storage quota or leave the field empty for unlimited storage. The saved limit is shown in the account list.",
   "release5_4_5Title": "Clearer password reset links",
   "release5_4_5Change1": "Administrators can copy a password reset message with instructions and an expiration time.",
   "release5_4_5Change2": "The recovery page shows password requirements, checks both entries as you type, and explains the next step.",
