@@ -246,40 +246,40 @@ html.app-standalone:has(.auth-layout) { --mobile-canvas: var(--auth-bg); }
 }
 html.app-standalone .auth-layout { min-height: 100%; }
 
-.reset-password-bars {
+.new-password-bars {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
 }
-.reset-password-bars > span {
+.new-password-bars > span {
   height: 4px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 14%, transparent);
   transition: background-color 140ms ease;
 }
-.reset-password-strength[data-password-level="empty"] { visibility: hidden; }
-.reset-password-strength[data-password-level="weak"] { --password-feedback: #bf263d; }
-.reset-password-strength[data-password-level="partial"] { --password-feedback: #a36305; }
-.reset-password-strength[data-password-level="valid"] { --password-feedback: #137548; }
-.reset-password-bars > .filled { background-color: var(--password-feedback); }
-.reset-password-strength > p,
-.reset-password-match {
+.new-password-strength[data-password-level="empty"] { visibility: hidden; }
+.new-password-strength[data-password-level="weak"] { --password-feedback: #bf263d; }
+.new-password-strength[data-password-level="partial"] { --password-feedback: #a36305; }
+.new-password-strength[data-password-level="valid"] { --password-feedback: #137548; }
+.new-password-bars > .filled { background-color: var(--password-feedback); }
+.new-password-strength > p,
+.new-password-match {
   margin: 4px 0 0;
   min-height: 1.4em;
   font-size: .85rem;
   line-height: 1.4;
   color: var(--text);
 }
-.reset-password-match[data-match="yes"] { font-weight: 600; }
-.reset-password-match[data-match="no"] { color: #bf263d; }
+.new-password-match[data-match="yes"] { font-weight: 600; }
+.new-password-match[data-match="no"] { color: #bf263d; }
 @media (prefers-color-scheme: dark) {
-  .reset-password-strength[data-password-level="weak"] { --password-feedback: #ff8291; }
-  .reset-password-strength[data-password-level="partial"] { --password-feedback: #e7af52; }
-  .reset-password-strength[data-password-level="valid"] { --password-feedback: #5cc18a; }
-  .reset-password-match[data-match="no"] { color: var(--text); }
+  .new-password-strength[data-password-level="weak"] { --password-feedback: #ff8291; }
+  .new-password-strength[data-password-level="partial"] { --password-feedback: #e7af52; }
+  .new-password-strength[data-password-level="valid"] { --password-feedback: #5cc18a; }
+  .new-password-match[data-match="no"] { color: var(--text); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reset-password-bars > span { transition: none; }
+  .new-password-bars > span { transition: none; }
 }
 @media (max-width: 600px) {
   .auth-layout .auth-header { padding: 20px 18px 15px; }

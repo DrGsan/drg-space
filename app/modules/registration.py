@@ -4,7 +4,7 @@ from app.passkeys import clear_passkeys
 import hashlib,json,secrets
 from app.http import Router,Request,Response
 from pydantic import BaseModel,Field,ConfigDict,StrictBool
-from app.passwords import ResetPassword,clear_enrollment
+from app.passwords import NewPasswordWithSymbol,clear_enrollment
 
 INVITE_SECONDS=7*86400
 RESET_SECONDS=3600
@@ -23,7 +23,7 @@ class ResetTicket(BaseModel):
     token:str=Field(min_length=40,max_length=100)
 
 class Reset(ResetTicket):
-    password:ResetPassword
+    password:NewPasswordWithSymbol
     password_hint:str=Field(default='',max_length=200)
 
 def create_registration_router(db,session,owner,tokens,protection,check_password,hash_password,cipher,now,fail,public_url,admin_access):

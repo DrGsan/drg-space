@@ -11,12 +11,12 @@ def validate_password(value):
 
 NewPassword=Annotated[str,Field(min_length=12,max_length=256),AfterValidator(validate_password)]
 
-def validate_reset_password(value):
+def validate_password_symbol(value):
     if not any(category(character)[0] in ('P', 'S') for character in value):
-        raise ValueError(localized_message('resetPasswordRequiresSpecialCharacter'))
+        raise ValueError(localized_message('passwordRequiresSpecialCharacter'))
     return value
 
-ResetPassword = Annotated[NewPassword, AfterValidator(validate_reset_password)]
+NewPasswordWithSymbol = Annotated[NewPassword, AfterValidator(validate_password_symbol)]
 
 PENDING_KEYS=('_pending_totp','_pending_until','_pending_codes','_pending_counter','_pending_session')
 def clear_enrollment(settings):

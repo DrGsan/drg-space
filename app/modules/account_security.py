@@ -5,7 +5,7 @@ from typing import Literal
 import pyotp
 from app.http import Router,Request,Response
 from pydantic import BaseModel,ConfigDict,Field
-from app.passwords import NewPassword,clear_enrollment
+from app.passwords import NewPasswordWithSymbol,clear_enrollment
 
 class PasswordProof(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -13,7 +13,7 @@ class PasswordProof(BaseModel):
 class FactorProof(PasswordProof):
     code:str=Field(default='',max_length=100)
 class ChangePassword(FactorProof):
-    new_password:NewPassword
+    new_password:NewPasswordWithSymbol
     password_hint:str=Field(default="",max_length=200)
 class Code(BaseModel):
     code:str=Field(min_length=1,max_length=100)

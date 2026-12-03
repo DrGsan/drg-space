@@ -414,7 +414,7 @@
   "incorrectFormatting": "Incorrect formatting.",
   "invalidTableRow": "Invalid table row.",
   "thePasswordMustContainBothUppercaseAndLowercase": "The password must contain both uppercase and lowercase letters and numbers.",
-  "resetPasswordRequiresSpecialCharacter": "Add at least one special character to the password.",
+  "passwordRequiresSpecialCharacter": "Add at least one special character to the password.",
   "invalidPushSubscriptionAddress": "Invalid push subscription address.",
   "invalidPushSubscriptionKey": "Invalid push subscription key.",
   "thisAddressDoesNotBelongToASupported": "This address does not belong to a supported push service.",

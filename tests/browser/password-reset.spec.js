@@ -28,8 +28,9 @@ function accountApi(request) {
 
 async function enable2fa(api) {
   const {secret} = await api('/2fa/enroll', 'POST', {password: oldPassword});
-  await api('/2fa/confirm', 'POST', {code: code(secret)});
+  const {recovery_codes} = await api('/2fa/confirm', 'POST', {code: code(secret)});
   await api('/2fa/activate', 'POST', {saved_recovery_codes: true});
+  return recovery_codes;
 }
 
 async function fillNewPassword(page, password, repeat = password) {
@@ -77,19 +78,19 @@ test('administrator copies instructions and a member resets a password from a mo
     await expect(recipient.locator('details input[name=password_hint]')).toBeHidden();
     const newField = recipient.getByLabel('Новый пароль', {exact: true});
     const repeatField = recipient.getByLabel('Повторите пароль', {exact: true});
-    const strength = recipient.locator('#reset-password-strength');
-    const match = recipient.locator('#reset-password-match');
+    const strength = recipient.locator('#new-password-strength');
+    const match = recipient.locator('#new-password-match');
     await newField.fill('weak');
     await expect(strength).toHaveText('Слабый пароль');
-    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(1);
+    await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(1);
     await fillNewPassword(recipient, 'PresentButNoSymbol123');
     await expect(strength).toHaveText('Выполнены не все требования');
-    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(4);
-    await expect(recipient.locator('#reset-password-error')).toContainText(/строчн.*заглавн/i);
+    await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(4);
+    await expect(recipient.locator('#new-password-error')).toContainText(/строчн.*заглавн/i);
     await newField.fill(newPassword);
     await repeatField.fill(oldPassword);
     await expect(strength).toHaveText('Пароль соответствует требованиям');
-    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(5);
+    await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(5);
     await expect(match).toHaveText('Пароли не совпадают.');
     await repeatField.fill(newPassword);
     await expect(match).toHaveText('Пароли совпадают.');
@@ -153,4 +154,35 @@ test('desktop recovery handles a link replaced during entry and keeps administra
   } finally {
     await context.close();
   }
+});
+
+test('security settings share password feedback and still require the current password and 2FA', async ({page}) => {
+  const owner = accountApi(page.request);
+  await owner('/setup', 'POST', {login: 'reviewowner', password: oldPassword, token: 'browser-test-setup-key'});
+  const recovery = await enable2fa(owner);
+  await page.goto(origin);
+  await appSection(page, 'Настройки');
+  await page.getByRole('button', {name: 'Безопасность', exact: true}).click();
+
+  const form = page.locator('[data-change-password]');
+  const first = form.getByLabel('Новый пароль', {exact: true});
+  const repeat = form.getByLabel('Повторите новый пароль', {exact: true});
+  const change = form.getByRole('button', {name: 'Сменить пароль', exact: true});
+  await expect(page.locator('#new-password-requirements')).toContainText('От 12 символов.');
+  await first.fill('Testpassword123');
+  await expect(form.locator('.new-password-bars .filled')).toHaveCount(4);
+  await repeat.fill(newPassword);
+  await expect(form.locator('#new-password-match')).toHaveText('Пароли не совпадают.');
+  await first.fill(newPassword);
+  await expect(form.locator('.new-password-bars .filled')).toHaveCount(5);
+  await expect(form.locator('#new-password-match')).toHaveText('Пароли совпадают.');
+  await form.getByLabel('Текущий пароль', {exact: true}).fill(oldPassword);
+  const factor = form.getByLabel('Код 2FA или резервный код');
+  await factor.fill('00000000');
+  await change.click();
+  await expect(form.locator('#new-password-error')).toContainText(/пароль или код 2FA/i);
+  await factor.fill(recovery[0]);
+  await change.click();
+  await expect(page.locator('#toast')).toContainText('Пароль изменён.');
+  await expect.poll(async () => (await page.request.get(origin + '/api/me')).status()).toBe(200);
 });
