@@ -1,4 +1,4 @@
-"""Explicit, versioned proposals for one local account's personal notes."""
+"""Versioned proposals confined to each authorized account's personal notes."""
 import hashlib
 import hmac
 import json
@@ -6,12 +6,12 @@ import os
 import re
 import secrets
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.account_lifecycle import pending
+from app.account_lifecycle import PREFIX as DELETION_PREFIX, pending
 from app.federation.notes import collaborative
 from app.http import Query, Request
 from app.i18n import message, current_language
@@ -19,7 +19,7 @@ from app.modules.note_assets import cover_focus
 from app.modules.notes import COVERS, PHOTO_COVERS, PageInput, validate_blocks
 from app.note_access import access_index
 from app.note_history import snapshot
-from app.site_roles import current_manager, managed_user
+from app.site_roles import current_manager
 from app.workspace_management import write
 
 CONFIG = 'note-assistant:config'
@@ -41,7 +41,7 @@ class Input(BaseModel):
 
 
 class Settings(Input):
-    user_id: str | None = Field(pattern=r'^[a-f0-9]{32}$')
+    user_ids: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]]
 
 
 class PageRef(Input):
@@ -123,16 +123,30 @@ def api_key():
     return os.getenv('OPENAI_API_KEY', '').strip()
 
 
+def grants(value):
+    """Keep the original account authorized until the first list save."""
+    if 'grants' in value:
+        return value['grants']
+    if uid := value.get('user_id'):
+        return {uid: value.get('generation', '')}
+    return {}
+
+
+def draft_key(uid):
+    return DRAFT + ':' + uid
+
+
 def enabled_for_account(c, session):
-    return bool(session['stage'] == 'full' and api_key() and setting(c, CONFIG).get('user_id') == session['user_id'])
+    uid = session['user_id']
+    return bool(session['stage'] == 'full' and api_key() and uid in grants(setting(c, CONFIG)) and not pending(c, uid))
 
 
 def require_account(c, s, stamp, fail):
-    configured = setting(c, CONFIG)
+    configured = grants(setting(c, CONFIG))
     session = c.execute("SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND stage='full'", (s['token'], s['user_id'], stamp)).fetchone()
-    if not session or not api_key() or configured.get('user_id') != s['user_id'] or pending(c, s['user_id']):
+    if not session or not api_key() or s['user_id'] not in configured or pending(c, s['user_id']):
         fail(403, message('notesAiUnavailable'))
-    return configured
+    return configured[s['user_id']]
 
 
 def linked_status(c, nid):
@@ -547,14 +561,26 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
     def note(c, ref, uid, *, write_access=False):
         return read_page(c, ref, uid, now(), fail, write_access=write_access)
 
+    def local_users(c):
+        return {row['id']: dict(row) for row in c.execute(
+            "SELECT u.id,u.login,u.role FROM users u LEFT JOIN app_settings a ON a.key=? || u.id "
+            "WHERE a.key IS NULL ORDER BY u.login", (DELETION_PREFIX,))}
+
+    def admin_settings(users, selected, s, role):
+        visible = [user for user in users.values() if role == 'owner' or user['role'] == 'member']
+        configured = bool(api_key())
+        return {'configured': configured,
+                'enabled': configured and not selected.keys().isdisjoint(users),
+                'account_enabled': configured and s['user_id'] in selected and s['user_id'] in users,
+                'user_ids': [user['id'] for user in visible if user['id'] in selected],
+                'users': visible}
+
     @router.get('/api/admin/notes-assistant')
     def admin_status(request: Request):
         s = admin(request)
         with db() as c:
-            users = [dict(row) for row in c.execute('SELECT id,login,role FROM users ORDER BY login')
-                     if (s['role'] == 'owner' or row['role'] == 'member') and not pending(c, row['id'])]
-            selected = setting(c, CONFIG).get('user_id')
-        return {'configured': bool(api_key()), 'user_id': selected, 'users': users}
+            role = current_manager(c, s, now(), fail)
+            return admin_settings(local_users(c), grants(setting(c, CONFIG)), s, role)
 
     @router.put('/api/admin/notes-assistant')
     def configure(data: Settings, request: Request):
@@ -562,16 +588,22 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             role = current_manager(c, s, now(), fail)
-            selected = setting(c, CONFIG).get('user_id')
-            if role == 'admin' and selected and c.execute("SELECT 1 FROM users WHERE id=? AND role!='member'", (selected,)).fetchone():
-                fail(403, message('administratorsCanOnlyManageRegularUsers'))
-            if data.user_id:
-                managed_user(c, data.user_id, s, now(), fail)
-                if pending(c, data.user_id):
-                    fail(404, message('accountNotFound'))
-            write(c, CONFIG, {'user_id': data.user_id, 'generation': secrets.token_hex(16)})
+            users = local_users(c)
+            previous = grants(setting(c, CONFIG))
+            requested = set(data.user_ids)
+            if not requested.issubset(users):
+                fail(404, message('accountNotFound'))
+            if role == 'admin':
+                protected = {uid for uid, user in users.items() if user['role'] != 'member'}
+                if requested & protected:
+                    fail(403, message('administratorsCanOnlyManageRegularUsers'))
+                requested.update(protected.intersection(previous))
+            selected = {uid: previous[uid] if uid in previous else secrets.token_hex(16) for uid in sorted(requested)}
+            write(c, CONFIG, {'grants': selected})
             c.execute('DELETE FROM app_settings WHERE key=?', (DRAFT,))
-        return {'user_id': data.user_id}
+            for uid in previous.keys() - selected.keys():
+                c.execute('DELETE FROM app_settings WHERE key=?', (draft_key(uid),))
+            return admin_settings(users, selected, s, role)
 
     @router.get('/api/notes-assistant')
     def status(request: Request):
@@ -620,7 +652,7 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
         return {'title': row['title'], 'excerpt': excerpt(row) if include_text else ''} if row else None
 
     def require_draft(c, s, draft):
-        saved = setting(c, DRAFT)
+        saved = setting(c, draft_key(s['user_id']))
         if (saved.get('expires', 0) <= now() or saved.get('session') != fingerprint(s['token'])
                 or not hmac.compare_digest(saved['digest'], fingerprint(draft.model_dump_json()))):
             fail(409, message('notesAiStale'))
@@ -690,7 +722,7 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
             if resolved is None:
                 target = None
             draft = Draft(id=secrets.token_hex(24), target=data.target if target else None, changes=changes)
-            write(c, DRAFT, {'id': draft.id, 'digest': fingerprint(draft.model_dump_json()), 'session': fingerprint(s['token']),
+            write(c, draft_key(s['user_id']), {'id': draft.id, 'digest': fingerprint(draft.model_dump_json()), 'session': fingerprint(s['token']),
                              'expires': now() + DRAFT_TTL})
             before = {key: target[key] for key in ('title', 'icon', 'cover') if key in fields} if target else {}
             if target and fields & {'icon', 'cover'}:
@@ -730,7 +762,7 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
             if fields:
                 assignments = ','.join(name + '=?' for name in fields)
                 c.execute('UPDATE notes SET ' + assignments + ',updated=?,version=version+1 WHERE id=?', (*fields.values(), now(), nid))
-            c.execute('DELETE FROM app_settings WHERE key=?', (DRAFT,))
+            c.execute('DELETE FROM app_settings WHERE key=?', (draft_key(s['user_id']),))
             rendered = {'id': nid}
             if updated_ids:
                 rendered['updated_blocks'] = updated_ids
@@ -744,7 +776,8 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             account(c, s)
-            saved = setting(c, DRAFT)
+            key = draft_key(s['user_id'])
+            saved = setting(c, key)
             if saved.get('id') == identity and saved.get('session') == fingerprint(s['token']):
-                c.execute('DELETE FROM app_settings WHERE key=?', (DRAFT,))
+                c.execute('DELETE FROM app_settings WHERE key=?', (key,))
         return {'ok': True}

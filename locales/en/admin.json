@@ -1,7 +1,9 @@
 {
   "notesAssistant": "Notes assistant",
-  "notesAssistantDescription": "OpenAI access for one local account",
-  "notesAssistantAccount": "Account with access",
+  "notesAssistantDescription": "OpenAI access for selected local accounts",
+  "notesAssistantAccount": "Accounts with access",
+  "notesAssistantSelectAll": "Select all",
+  "notesAssistantClear": "Clear selection",
   "notesAssistantOff": "Disabled",
   "notesAssistantOn": "Enabled",
   "notesAssistantKeySet": "The OpenAI key is configured on the server.",

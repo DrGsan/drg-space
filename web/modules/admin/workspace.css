@@ -25,6 +25,13 @@
 .admin-managed-dialog .check-label input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:0}
 .admin-managed-dialog input[type=file]{max-width:100%}
 
+.notes-assistant-accounts{border:1px solid var(--line);border-radius:12px;padding:8px 14px 12px;margin:12px 0;min-width:0;max-width:540px}
+.notes-assistant-accounts legend{padding:0 6px;font-weight:600}
+.notes-assistant-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.notes-assistant-accounts [data-ai-users]{max-height:min(320px,40dvh);overflow-y:auto;overscroll-behavior:contain}
+.notes-assistant-accounts .check-label{margin:0;padding:7px 0;cursor:pointer;overflow-wrap:anywhere}
+.notes-assistant-accounts input[type=checkbox]{width:18px;height:18px;flex:0 0 18px;accent-color:var(--blue)}
+
 .admin-family-photos .fp-access-help{margin:0 0 18px}
 .admin-family-photos form{display:grid;gap:16px;max-width:640px;margin:2px 0 0;min-width:0}
 .admin-family-photos .fp-access-toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0;cursor:pointer}
