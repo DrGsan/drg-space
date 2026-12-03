@@ -1,4 +1,6 @@
 {
+  "release5_4_8_rc_1Title": "Notes assistant access in account details",
+  "release5_4_8_rc_1Change1": "Administrators can turn the Notes assistant on or off from an account’s details. Existing access is preserved, and new accounts start with access off.",
   "release5_4_7Title": "Confirm automatic deletion for new Drive files",
   "release5_4_7Change1": "Drive shows the scheduled Trash date before adding items to a shared folder with automatic deletion. Confirmed files and subfolders inherit that schedule.",
   "release5_4_6Title": "Clear storage quota controls",

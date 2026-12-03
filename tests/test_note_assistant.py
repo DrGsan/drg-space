@@ -46,6 +46,66 @@ def active(monkeypatch):
     return client
 
 
+def account_settings(uid):
+    return f'/api/admin/users/{uid}/notes-assistant'
+
+
+def test_account_switch_preserves_other_grants_and_clears_only_the_revoked_draft(active, monkeypatch):
+    first, _ = member(active, 'first-assistant')
+    second, _ = member(active, 'second-assistant')
+    owner_id, first_id, second_id = map(account_id, (active, first, second))
+    with main.db() as c:
+        ai.write(c, ai.CONFIG, {'user_id': owner_id, 'generation': 'legacy'})
+
+    assert active.get(account_settings(owner_id)).json() == {'configured': True, 'enabled': True}
+    assert active.get(account_settings(first_id)).json() == {'configured': True, 'enabled': False}
+    assert first.get(account_settings(first_id)).status_code == 403
+    assert first.put(account_settings(second_id), json={'enabled': True}).status_code == 403
+
+    first_path = account_settings(first_id)
+    assert active.put(first_path, json={'enabled': 'true'}).status_code == 422
+    assert active.put(first_path, json={'enabled': True}).json() == {'configured': True, 'enabled': True}
+    assert second.get(ROOT).json() == {'enabled': False}
+    assert first.get('/api/me').json()['notes_assistant_enabled']
+    newcomer, _ = member(active, 'new-assistant')
+    assert active.get(account_settings(account_id(newcomer))).json()['enabled'] is False
+
+    monkeypatch.setattr(ai, 'proposal', lambda *args, **kwargs: reply('create', title='Draft', append='Text'))
+    first_draft = suggest(first)['draft']
+    owner_draft = suggest(active)['draft']
+    assert active.put(first_path, json={'enabled': True}).status_code == 200
+    with main.db() as c:
+        before = ai.grants(ai.setting(c, ai.CONFIG))
+        assert before[owner_id] == 'legacy'
+        assert ai.setting(c, ai.draft_key(first_id))['id'] == first_draft['id']
+
+    assert active.put(first_path, json={'enabled': False}).json() == {'configured': True, 'enabled': False}
+    assert first.get(ROOT).json() == {'enabled': False}
+    with main.db() as c:
+        assert ai.grants(ai.setting(c, ai.CONFIG)) == {owner_id: before[owner_id]}
+        assert ai.setting(c, ai.draft_key(first_id)) == {}
+        assert ai.setting(c, ai.draft_key(owner_id))['id'] == owner_draft['id']
+
+
+def test_delegated_assistant_switch_respects_administration_permissions(active):
+    manager, _ = member(active, 'assistant-manager')
+    target, _ = member(active, 'assistant-target')
+    uid = account_id(manager)
+    with main.db() as c:
+        c.execute("UPDATE users SET role='admin' WHERE id=?", (uid,))
+
+    target_path = account_settings(account_id(target))
+    protected_path = account_settings(account_id(active))
+    assert manager.get(target_path).status_code == 423
+    assert manager.post('/api/admin/access/unlock', json={'password': 'Friend-password-123'}).status_code == 200
+    assert manager.get(protected_path).status_code == 403
+    assert manager.put(protected_path, json={'enabled': False}).status_code == 403
+    assert manager.put(account_settings(uid), json={'enabled': True}).status_code == 403
+    assert manager.put(target_path, json={'enabled': True}).json() == {'configured': True, 'enabled': True}
+    assert target.get(ROOT).json() == {'enabled': True}
+    assert active.get(ROOT).json() == {'enabled': True}
+
+
 def test_create_preview_cancel_apply_and_prevent_replay(active, monkeypatch):
     monkeypatch.setattr(ai, 'proposal', lambda *a, **kw: reply('create', title='Draft', icon='📝', cover='forest', append='First.\nSecond.'))
     preview = suggest(active)
