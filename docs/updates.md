@@ -1,5 +1,11 @@
 # Updating DrG Space
 
+## 5.4.7
+
+Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database and file schedules are compatible. No migration or configuration changes are required.
+
+Drive asks for confirmation before assigning a schedule to newly added items. Update native clients to 0.46.2 or later for this confirmation on iPhone, iPad, and Mac. Existing unscheduled items keep their current state until an owner explicitly assigns a schedule.
+
 ## 5.4.6
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database schema, data volumes, and account quotas are compatible. No migration or configuration changes are required.
