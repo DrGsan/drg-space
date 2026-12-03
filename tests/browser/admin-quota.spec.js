@@ -41,13 +41,26 @@ test('admin can switch from unlimited storage to a persisted numeric quota', asy
     const details = await openAdminAccount(page, member.id);
     await details.getByRole('button', {name: 'Изменить квоту'}).click();
   };
+  const expectCompactOptions = async () => {
+    for (const radio of [limited, unlimited]) {
+      const input = await radio.boundingBox();
+      const text = await radio.locator('xpath=following-sibling::span').boundingBox();
+      expect(input.width).toBeLessThanOrEqual(20);
+      expect(text.x - (input.x + input.width)).toBeGreaterThanOrEqual(6);
+      expect(text.x - (input.x + input.width)).toBeLessThanOrEqual(14);
+      expect(input.y + input.height / 2).toBeCloseTo(text.y + text.height / 2, 0);
+    }
+    expect(await quota.evaluate(form => form.scrollWidth)).toBe(await quota.evaluate(form => form.clientWidth));
+  };
   await page.goto(origin);
   await appSection(page, 'Управление');
 
   for (const limit of [10, 1]) {
     await openQuota();
+    await expectCompactOptions();
     await unlimited.check();
     await expect(amount).toBeDisabled();
+    await expect(amount).toBeHidden();
     await submit.click();
     await expect(row).toContainText('∞');
     await expect(page.locator('#toast')).toContainText('без ограничения места');
@@ -76,6 +89,9 @@ test('admin can switch from unlimited storage to a persisted numeric quota', asy
     await openQuota();
     await expect(limited).toBeChecked();
     await expect(amount).toHaveValue(String(limit));
+    await page.setViewportSize({width: 390, height: 844});
+    await expectCompactOptions();
+    await page.setViewportSize({width: 1280, height: 900});
     await page.getByRole('dialog').last().locator('.modal-close').click();
   }
 });

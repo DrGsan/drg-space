@@ -70,13 +70,22 @@ function mountAdminContent(host,ctx){
           <form data-quota-form>
             <fieldset class="admin-quota-modes">
               <legend>${tHtml('admin:quotaMode')}</legend>
-              <label class="check-label"><input name="mode" type="radio" value="limited" ${limit === null ? '' : 'checked'}>${tHtml('admin:quotaLimited')}</label>
-              <label class="check-label"><input name="mode" type="radio" value="unlimited" ${limit === null ? 'checked' : ''}>${tHtml('admin:noStorageLimit')}</label>
+              <label class="admin-quota-option">
+                <input name="mode" type="radio" value="limited" ${limit === null ? '' : 'checked'}>
+                <span>${tHtml('admin:quotaLimited')}</span>
+              </label>
+              <label class="admin-quota-option">
+                <input name="mode" type="radio" value="unlimited" ${limit === null ? 'checked' : ''}>
+                <span>${tHtml('admin:noStorageLimit')}</span>
+              </label>
             </fieldset>
-            <label data-quota-amount>${tHtml('admin:storageGb')}<input name="gb" type="number" min="0" step="any" max="102400" value="${limit === null ? '' : limit / gib}" required></label>
-            <p class="hint">${tHtml('admin:ifTheNewQuotaIsSmallerThanThe')}</p>
+            <div data-quota-amount>
+              <label>${tHtml('admin:storageGb')}<input name="gb" type="number" min="0" step="any" max="102400" value="${limit === null ? '' : limit / gib}" required></label>
+              <p class="hint">${tHtml('admin:ifTheNewQuotaIsSmallerThanThe')}</p>
+            </div>
             <button type="submit" class="primary">${tHtml('admin:saveQuota')}</button>
           </form>`);
+        el.classList.add('admin-quota-dialog');
         const form = $('[data-quota-form]',el);
         const amount = form.elements.gb;
         const updateMode = () => {
