@@ -97,6 +97,48 @@ def retention_deadline(files,shares,schedules,fid,minimum):
     if any(s['expires'] is None for s in relevant):return None
     return max([minimum]+[s['expires'] for s in relevant]+[schedules[x]['not_before'] for x in chosen & schedules.keys()])
 
+def inherited_deadline(files, shares, schedules, parent, stamp, *, resolved=None):
+    """Effective date for new content under a confirmed folder schedule."""
+    dates = []
+    if resolved is None:
+        resolved = {}
+    for fid in ancestors(files, parent) & schedules.keys():
+        if files[fid]['kind'] != 'folder':
+            continue
+        if fid not in resolved:
+            schedule = schedules[fid]
+            minimum = max(schedule['not_before'], schedule['due_at'] or 0)
+            resolved[fid] = retention_deadline(files, shares, schedules, fid, minimum)
+        end = resolved[fid]
+        if end is None:
+            fail('fileRetentionUnlimitedLink', 422)
+        dates.append(end)
+    if not dates:
+        return None
+    end = max(dates)
+    if end <= stamp:
+        fail('filePlacementDeadlinePassed')
+    return end
+
+def insertion_deadline(c, uid, parent, stamp):
+    # Most uploads have no inherited schedule. Inspect only the destination's
+    # ancestors before loading the affected account's retention context.
+    if parent is None:
+        return None
+    scheduled = c.execute(
+        '''WITH RECURSIVE lineage(id,parent_id) AS (
+            SELECT id,parent_id FROM files WHERE id=? AND user_id=? AND deleted IS NULL
+            UNION
+            SELECT f.id,f.parent_id FROM files f JOIN lineage l ON f.id=l.parent_id
+            WHERE f.user_id=? AND f.deleted IS NULL
+        )
+        SELECT 1 FROM lineage l JOIN file_folder_retention r ON r.file_id=l.id LIMIT 1''',
+        (parent, uid, uid),
+    ).fetchone()
+    if not scheduled:
+        return None
+    return inherited_deadline(*context(c, uid, stamp), parent, stamp)
+
 def plan(c,uid,fid,end,auto_delete,stamp):
     files,shares,schedules=context(c,uid,stamp)
     chosen=subtree(files,fid)
@@ -145,8 +187,9 @@ def decorate(row,schedules):
     if schedule:row.update(delete_at=schedule['due_at'],retention_version=schedule['version'],retention_blocked=schedule['due_at'] is None)
     return row
 
-def check_move(c,uid,items,parent,stamp):
+def move_plan(c,uid,items,parent,stamp,*,inherit=False):
     files,shares,schedules=context(c,uid,stamp)
+    inherited=inherited_deadline(files,shares,schedules,parent,stamp) if inherit and items else None
     moving=set();affected=set()
     for fid in items:
         moving.update(subtree(files,fid));affected.update(ancestors(files,fid))
@@ -154,12 +197,20 @@ def check_move(c,uid,items,parent,stamp):
         if fid in files:files[fid]['parent_id']=parent
         affected.update(ancestors(files,fid))
     affected=(moving|{x for x in affected if files[x]['kind']=='folder'}) & schedules.keys()
-    changes=[]
+    if inherited is not None:
+        affected.update(moving)
+    changes=[];dates=set()
     for fid in sorted(affected):
-        old=schedules[fid];at=retention_deadline(files,shares,schedules,fid,old['not_before'])
+        old=schedules.get(fid)
+        minimum=max(old['not_before'] if old else 0,inherited or 0) if fid in moving else old['not_before']
+        at=retention_deadline(files,shares,schedules,fid,minimum)
         if at is None:fail('fileRetentionUnlimitedLink',422)
-        if old['due_at'] is None or at>old['not_before']:changes.append({'id':fid,'kind':files[fid]['kind'],'name':files[fid]['name'],'delete_at':at,'retention_version':old['version']})
-    return changes
+        if inherited is not None and fid in moving:
+            dates.add(at)
+        if not old or old['due_at'] is None or at>old['not_before']:
+            changes.append({'id':fid,'kind':files[fid]['kind'],'name':files[fid]['name'],'delete_at':at,'retention_version':old['version'] if old else 0})
+    manifest=sorted((fid,files[fid]['version']) for fid in moving)
+    return {'files':changes,'dates':sorted(dates),'manifest':manifest}
 
 def resume_blocked(c,uid,stamp):
     pending=c.execute('SELECT 1 FROM (SELECT file_id FROM file_retention WHERE due_at IS NULL UNION ALL SELECT file_id FROM file_folder_retention WHERE due_at IS NULL) r JOIN files f ON f.id=r.file_id WHERE f.user_id=? LIMIT 1',(uid,)).fetchone()

@@ -12,6 +12,7 @@ import secrets
 from datetime import datetime,timezone
 from urllib.parse import quote
 from contextlib import closing,suppress
+from typing import Literal
 from app.http import Router,Request,Response,HTTPError,Query
 from app.http import StreamingResponse
 from werkzeug.http import parse_etags
@@ -33,10 +34,12 @@ class Strict(BaseModel):model_config=ConfigDict(extra='forbid')
 class Folder(Strict):
     name:str=Field(min_length=1,max_length=255)
     parent_id:str|None=None
-class FolderImport(Strict):
+class ImportFile(Strict):
     name:str=Field(min_length=1,max_length=255)
-    parent_id:str|None=None
+    parent:str=Field(max_length=4096)
+class FolderImport(Folder):
     folders:list[str]=Field(default_factory=list,max_length=2048)
+    files:list[ImportFile]=Field(default_factory=list,max_length=10000)
 
 class Rename(Strict):
     name:str=Field(min_length=1,max_length=255)
@@ -47,6 +50,15 @@ class MoveItem(Strict):
 class Move(Strict):
     items:list[MoveItem]=Field(min_length=1,max_length=500)
     parent_id:str|None=None
+class PlacementItem(Strict):
+    kind:Literal['file','folder','folder-import']
+    name:str=Field(min_length=1,max_length=255)
+    parent_id:str|None=None
+    folders:list[str]=Field(default_factory=list,max_length=2048)
+    files:list[ImportFile]=Field(default_factory=list,max_length=10000)
+class Placement(Strict):
+    parent_id:str|None=None
+    items:list[PlacementItem]=Field(min_length=1,max_length=10000)
 class Text(Strict):
     text:str=Field(max_length=TEXT_LIMIT)
     version:int=Field(ge=1)
@@ -139,10 +151,88 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         share,root=publication(c,token,request,write)
         if not within(c,fid,root['id']):fail(404,localized_message('fileDoesNotBelongToThisPublication'))
         return share,own(c,fid,root['user_id'])
-    async def write_upload(request,uid,parent_id,name,replace=None,version=None,authorize=None,batch=False):
+    def placement_key(scope_id, parent_id, operation, details):
+        return tokens.digest(json.dumps([scope_id, parent_id, operation, details], sort_keys=True))
+
+    def placement_grant(uid, key, stamp):
+        return tokens.encode('file-placement', uid, stamp+86400, key=key)
+
+    def verify_placement(raw, uid, key):
+        try:
+            grant = tokens.decode(raw, 'file-placement')
+        except HTTPError:
+            grant = None
+        if not grant or grant['sub'] != uid or grant.get('key') != key:
+            sharing.fail('filePlacementChanged')
+
+    def import_paths(value):
+        paths = {''}
+        for path in value.folders:
+            if len(path)>4096 or path.startswith('/') or path.endswith('/') or '\\' in path:
+                fail(422,localized_message('relativePathsForNestedFoldersAreRequired'))
+            if not path:
+                continue
+            pieces=path.split('/')
+            if len(pieces)>32:
+                fail(422,localized_message('noMoreThan32LevelsOfNesting'))
+            pieces=[filename(piece) for piece in pieces]
+            for depth in range(1,len(pieces)+1):
+                paths.add('/'.join(pieces[:depth]))
+        if len(paths)>2048:
+            fail(422,localized_message('noMoreThan2048FoldersPerUpload'))
+        files=[(entry.parent,filename(entry.name)) for entry in value.files]
+        if len(set(files))!=len(files) or any(parent not in paths for parent,_ in files):
+            fail(422,localized_message('relativePathsForNestedFoldersAreRequired'))
+        return paths,files
+
+    def insertion_preview(c, uid, scope_id, data, stamp):
+        targets = {item.parent_id or data.parent_id for item in data.items}
+        if scope_id != 'drive' and any(item.kind != 'file' or item.parent_id for item in data.items):
+            fail(422,localized_message('uploadAvailableInTheFolder'))
+        for target in targets:
+            parent(c,target,uid)
+        if len(targets) == 1:
+            target = next(iter(targets))
+            deadlines = {target: sharing.insertion_deadline(c, uid, target, stamp)}
+        else:
+            context = sharing.context(c, uid, stamp)
+            resolved = {}
+            deadlines = {target: sharing.inherited_deadline(*context,target,stamp,resolved=resolved) for target in targets}
+        grants = []
+        for item in data.items:
+            target = item.parent_id or data.parent_id
+            end = deadlines[target]
+            details = [filename(item.name), end]
+            if item.kind == 'folder-import':
+                paths,files = import_paths(item)
+                details.extend([sorted(paths), sorted(files)])
+            key = placement_key(scope_id, target, item.kind, details)
+            grants.append(placement_grant(uid, key, stamp))
+        dates = sorted({end for end in deadlines.values() if end is not None})
+        return {'delete_at': dates[0] if len(dates) == 1 else None, 'delete_dates': dates, 'confirmations': grants}
+
+    def insertion_placement(c, uid, scope_id, parent_id, kind, name, request, stamp):
+        raw = request.headers.get('x-drg-file-placement')
+        if raw is None:
+            return None
+        end = sharing.insertion_deadline(c, uid, parent_id, stamp)
+        verify_placement(raw, uid, placement_key(scope_id, parent_id, kind, [name, end]))
+        return end
+
+    def schedule_placement(c, fid, kind, name, end, stamp):
+        if end is not None:
+            sharing.apply_plan(c, {'files': [
+                {'id': fid, 'kind': kind, 'name': name, 'delete_at': end, 'retention_version': 0}
+            ]}, stamp)
+
+    async def write_upload(request,uid,parent_id,name,replace=None,version=None,authorize=None,batch=False,placement_scope=''):
         name=filename(name);protection.rate(request,'folder-file-upload' if batch else 'file-upload',600,period=60,subject=uid)
         size_error=f'Файл превышает допустимый размер: {MAX_FILE_SIZE_MB} МБ.'
         if request.headers.get('content-length','').isdigit() and int(request.headers['content-length'])>MAX_FILE_SIZE:fail(413,size_error)
+        if not replace and request.headers.get('x-drg-file-placement') is not None:
+            with db() as c:
+                parent(c,parent_id,uid)
+                insertion_placement(c,uid,placement_scope,parent_id,'file',name,request,now())
         identity=secrets.token_hex(16);writer=None;retired=None
         async with uploads:
             try:
@@ -163,8 +253,11 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
                         c.execute('INSERT OR IGNORE INTO blob_gc VALUES(?,?,?)',(retired,'file',now()))
                         c.execute('UPDATE files SET object_id=?,size=?,mime=?,updated=?,version=version+1 WHERE id=?',(identity,size,mime,now(),fid))
                     else:
+                        stamp=now()
+                        end=insertion_placement(c,uid,placement_scope,parent_id,'file',name,request,stamp)
                         fid=secrets.token_urlsafe(12)
                         c.execute('INSERT INTO files(id,user_id,parent_id,kind,name,mime,size,object_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',(fid,uid,parent_id,'file',name,mime,size,identity,now(),now()))
+                        schedule_placement(c,fid,'file',name,end,stamp)
                     saved=serial(own(c,fid,uid))
             except BaseException:
                 if writer:
@@ -316,30 +409,63 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         from app.secret_vault import exists
         with db() as c:secret_enabled=exists(c,s['user_id'])
         return {'items':[dict(serial(sharing.decorate(x,schedules)),shared=x['id'] in shared,**({'shared_until':shared[x['id']]} if view=='shared' else {})) for x in rows if not attachment_room(x['id']) and (view!='shared' or x['id'] in shared)],'breadcrumbs':crumbs,'quota':quota,'max_file_bytes':MAX_FILE_SIZE,'trash_count':count,'secret_enabled':secret_enabled,'refresh_at':min(deadlines,default=None),'server_time':stamp}
+    @r.post('/api/files/placement-preview')
+    def placement_preview(data:Placement,request:Request):
+        uid=guard(request)['user_id']
+        protection.rate(request,'file-placement-preview',120,period=60,subject=uid)
+        with db() as c:
+            return insertion_preview(c,uid,'drive',data,now())
+
+    def move_roots(c, uid, data):
+        parent(c,data.parent_id,uid)
+        if len({x.id for x in data.items})!=len(data.items):fail(422,localized_message('objectsShouldNotBeDuplicated'))
+        rows=[own(c,item.id,uid) for item in data.items]
+        for item,row in zip(data.items,rows):
+            if item.version!=row['version']:fail(409,localized_message('objectHasBeenModifiedRefreshTheFolder'))
+            if data.parent_id and row['kind']=='folder' and within(c,data.parent_id,row['id']):fail(422,localized_message('cannotMoveTheFolderIntoItselfOrA'))
+        # A selection in Recent can include both a folder and its descendants.
+        # Move only its roots so the selected tree retains its structure.
+        selected={row['id'] for row in rows};roots=[]
+        for row in rows:
+            pid=row['parent_id']
+            while pid and pid not in selected:pid=own(c,pid,uid)['parent_id']
+            if not pid:roots.append(row)
+        return roots
+
+    def move_placement_key(data, plan):
+        selection=sorted((item.id,item.version) for item in data.items)
+        return placement_key('drive',data.parent_id,'move',[selection,plan])
+
+    @r.post('/api/files/move-preview')
+    def move_preview(data:Move,request:Request):
+        uid=guard(request)['user_id']
+        protection.rate(request,'file-move-preview',120,period=60,subject=uid)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE');sharing.lock(c,uid)
+            roots=move_roots(c,uid,data)
+            stamp=now()
+            plan=sharing.move_plan(c,uid,[r['id'] for r in roots if r['parent_id']!=data.parent_id],data.parent_id,stamp,inherit=True)
+            return {'delete_dates':plan['dates'],'count':len(plan['manifest']),
+                    'confirmation':placement_grant(uid,move_placement_key(data,plan),stamp)}
+
     @r.post('/api/files/move')
     def move(data:Move,request:Request):
-        s=guard(request)
+        uid=guard(request)['user_id']
+        confirmation=request.headers.get('x-drg-file-placement')
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');sharing.lock(c,s['user_id']);parent(c,data.parent_id,s['user_id'])
-            if len({x.id for x in data.items})!=len(data.items):fail(422,localized_message('objectsShouldNotBeDuplicated'))
-            rows=[own(c,item.id,s['user_id']) for item in data.items]
-            for item,row in zip(data.items,rows):
-                if item.version!=row['version']:fail(409,localized_message('objectHasBeenModifiedRefreshTheFolder'))
-                if data.parent_id and row['kind']=='folder' and within(c,data.parent_id,row['id']):fail(422,localized_message('cannotMoveTheFolderIntoItselfOrA'))
-            # A selection in Recent can include both a folder and its descendants.
-            # Move only its roots so the selected tree retains its structure.
-            selected={row['id'] for row in rows};roots=[]
-            for row in rows:
-                pid=row['parent_id']
-                while pid and pid not in selected:pid=own(c,pid,s['user_id'])['parent_id']
-                if not pid:roots.append(row)
-            retention_changes=sharing.check_move(c,s['user_id'],[r['id'] for r in roots],data.parent_id,now())
-            sharing.apply_plan(c,{'files':retention_changes},now())
+            c.execute('BEGIN IMMEDIATE');sharing.lock(c,uid)
+            roots=move_roots(c,uid,data)
+            stamp=now()
+            plan=sharing.move_plan(c,uid,[r['id'] for r in roots if confirmation is None or r['parent_id']!=data.parent_id],
+                                   data.parent_id,stamp,inherit=confirmation is not None)
+            if confirmation is not None:
+                verify_placement(confirmation,uid,move_placement_key(data,plan))
+            sharing.apply_plan(c,plan,stamp)
             for row in roots:
                 if row['parent_id']!=data.parent_id:
                     c.execute('UPDATE files SET parent_id=?,updated=?,version=version+1 WHERE id=?',(data.parent_id,now(),row['id']))
-            sharing.resume_blocked(c,s['user_id'],now())
-        return {'ok':True,'moved':len(roots),'retention_changes':retention_changes}
+            sharing.resume_blocked(c,uid,now())
+        return {'ok':True,'moved':len(roots),'retention_changes':plan['files']}
     @r.get('/api/files/trash')
     def trash(request:Request):
         s=guard(request)
@@ -354,24 +480,25 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         s=guard(request)
         with db() as c:
             c.execute('BEGIN IMMEDIATE');sharing.lock(c,s['user_id']);parent(c,data.parent_id,s['user_id']);fid=secrets.token_urlsafe(12)
-            c.execute('INSERT INTO files(id,user_id,parent_id,kind,name,created,updated) VALUES(?,?,?,?,?,?,?)',(fid,s['user_id'],data.parent_id,'folder',filename(data.name),now(),now()))
+            title=filename(data.name);stamp=now()
+            end=insertion_placement(c,s['user_id'],'drive',data.parent_id,'folder',title,request,stamp)
+            c.execute('INSERT INTO files(id,user_id,parent_id,kind,name,created,updated) VALUES(?,?,?,?,?,?,?)',(fid,s['user_id'],data.parent_id,'folder',title,stamp,stamp))
+            schedule_placement(c,fid,'folder',title,end,stamp)
             result=serial(own(c,fid,s['user_id']))
         return with_quota(result,s['user_id'])
     @r.post('/api/files/folder-import')
     def folder_import(data:FolderImport,request:Request):
         s=guard(request);protection.rate(request,'folder-import',30,period=60,subject=s['user_id'])
-        paths={''}
-        for path in data.folders:
-            if not isinstance(path,str) or len(path)>4096 or path.startswith('/') or path.endswith('/') or '\\' in path:fail(422,localized_message('relativePathsForNestedFoldersAreRequired'))
-            if not path:continue
-            pieces=path.split('/')
-            if len(pieces)>32:fail(422,localized_message('noMoreThan32LevelsOfNesting'))
-            pieces=[filename(piece) for piece in pieces]
-            for depth in range(1,len(pieces)+1):paths.add('/'.join(pieces[:depth]))
-        if len(paths)>2048:fail(422,localized_message('noMoreThan2048FoldersPerUpload'))
+        paths,files=import_paths(data)
         name=filename(data.name);mapping={}
+        uid=s['user_id'];confirmation=request.headers.get('x-drg-file-placement')
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');sharing.lock(c,s['user_id']);parent(c,data.parent_id,s['user_id'])
+            c.execute('BEGIN IMMEDIATE');sharing.lock(c,uid);parent(c,data.parent_id,uid)
+            stamp=now();end=None
+            if confirmation is not None:
+                end=sharing.insertion_deadline(c,uid,data.parent_id,stamp)
+                key=placement_key('drive',data.parent_id,'folder-import',[name,end,sorted(paths),sorted(files)])
+                verify_placement(confirmation,uid,key)
             existing={row[0] for row in c.execute('SELECT name FROM files WHERE user_id=? AND parent_id IS ? AND deleted IS NULL',(s['user_id'],data.parent_id))}
             base=name;number=2
             while name in existing:
@@ -380,9 +507,11 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
                 fid=secrets.token_urlsafe(12);mapping[path]=fid
                 pid=mapping[path.rsplit('/',1)[0] if '/' in path else ''] if path else data.parent_id
                 title=path.rsplit('/',1)[-1] if path else name
-                c.execute('INSERT INTO files(id,user_id,parent_id,kind,name,created,updated) VALUES(?,?,?,?,?,?,?)',(fid,s['user_id'],pid,'folder',title,now(),now()))
-            result=serial(own(c,mapping[''],s['user_id']))
-        return {'root':result,'folders':mapping,**upload_grant(s,mapping[''])}
+                c.execute('INSERT INTO files(id,user_id,parent_id,kind,name,created,updated) VALUES(?,?,?,?,?,?,?)',(fid,uid,pid,'folder',title,stamp,stamp))
+                schedule_placement(c,fid,'folder',title,end,stamp)
+            result=serial(own(c,mapping[''],uid))
+        grants=[placement_grant(uid,placement_key('drive',mapping[path],'file',[title,end]),stamp) for path,title in files] if confirmation is not None else []
+        return {'root':result,'folders':mapping,'file_confirmations':grants,**upload_grant(s,mapping[''])}
 
     def upload_grant(s,fid):
         end=min(now()+3600,s['expires'])
@@ -417,7 +546,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         def authorize(c):
             current=guard(request)
             if batch:batch_authorization(request,current,parent_id)
-        return await write_upload(request,s['user_id'],parent_id,name,authorize=authorize,batch=batch)
+        return await write_upload(request,s['user_id'],parent_id,name,authorize=authorize,batch=batch,placement_scope='drive')
     @r.post('/api/files/download')
     def download_selected(data:Selection,request:Request):
         s=guard(request)
@@ -779,7 +908,15 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
     async def shared_upload(token:str,request:Request,parent_id:str=Query(),name:str=Query(max_length=255)):
         with db() as c:_,folder=scope(c,token,parent_id,request,True);uid=folder['user_id']
         if folder['kind']!='folder':fail(422,localized_message('uploadAvailableInTheFolder'))
-        return await write_upload(request,uid,parent_id,name,authorize=lambda c:scope(c,token,parent_id,request,True))
+        return await write_upload(request,uid,parent_id,name,authorize=lambda c:scope(c,token,parent_id,request,True),
+                                  placement_scope=token)
+    @r.post('/api/shared-files/{token}/placement-preview')
+    def shared_placement_preview(token:str,data:Placement,request:Request):
+        protection.rate(request,'shared-file-placement-preview',120,period=60)
+        with db() as c:
+            _,folder=scope(c,token,data.parent_id,request,True)
+            if folder['kind']!='folder':fail(422,localized_message('uploadAvailableInTheFolder'))
+            return insertion_preview(c,folder['user_id'],token,data,now())
     def collect_blob(identity,kind):
         if kind in ('vault-file','vault-media'):
             from app.secret_vault import collect_source

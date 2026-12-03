@@ -8,6 +8,7 @@ import {fileEditor} from './file-editor.js';
 import {uploadFile,uploadPanel} from './upload-panel.js';
 import {withUploadRateRetry,UploadStoppedError} from './upload-retry.js';
 import {downloadFile,bindDownload} from './download.js';
+import {placementChanged,placementHeaders,reviewInsertion} from './placement.js';
 
 export async function mountSharedFiles(root,ctx,token){
  const prefix='/shared-files/'+encodeURIComponent(token),page=document.createElement('main');page.className='shared-drive-page';
@@ -112,15 +113,30 @@ export async function mountSharedFiles(root,ctx,token){
      if(busy)return;const files=[...input.files];if(!files.length)return;
      if(files.some(file=>file.size>data.max_file_bytes)){ctx.toast(tText("files:fileExceeds", {value0:(bytes(data.max_file_bytes))}));input.value='';return;}
      busy=true;panel.querySelectorAll('button,input').forEach(el=>el.disabled=true);
-     transfer?.el.remove();transfer=uploadPanel(files.map(file=>({name:file.name,size:file.size,mime:file.type})),()=>page.isConnected,()=>{transfer.el.remove();transfer=null;panel.classList.remove('has-transfer');});panel.classList.add('has-transfer');panel.append(transfer.el);
-     let error;
+     let error,activeTransfer,cancelled=false;
      try{
-      for(const file of files){
+      const entries=files.map(file=>({kind:'file',name:file.name}));
+      const review=async index=>{
+       grant=await ctx.api(prefix+'/edit-session','POST');
+       return reviewInsertion(sharedCtx,data.current.id,entries.slice(index),prefix+'/placement-preview',{'X-CSRF-Token':grant.csrf,'X-File-Edit-Token':grant.edit_token});
+      };
+      const confirmations=await review(0);
+      if(!confirmations||!page.isConnected)return;
+      transfer?.el.remove();transfer=uploadPanel(files.map(file=>({name:file.name,size:file.size,mime:file.type})),()=>page.isConnected,()=>{transfer.el.remove();transfer=null;panel.classList.remove('has-transfer');});panel.classList.add('has-transfer');panel.append(transfer.el);activeTransfer=transfer;
+      for(const [index,file] of files.entries()){
        if(transfer.isStopped())break;transfer.start();
        grant=await ctx.api(prefix+'/edit-session','POST');
-       await withUploadRateRetry(()=>uploadFile(prefix+'/upload?parent_id='+data.current.id+'&name='+encodeURIComponent(file.name),file,{'X-CSRF-Token':grant.csrf,'X-File-Edit-Token':grant.edit_token},transfer.progress),transfer);transfer.complete();
+       const send=()=>withUploadRateRetry(()=>uploadFile(prefix+'/upload?parent_id='+data.current.id+'&name='+encodeURIComponent(file.name),file,{'X-CSRF-Token':grant.csrf,'X-File-Edit-Token':grant.edit_token,...placementHeaders(confirmations[index])},transfer.progress),transfer);
+       try{await send();}catch(error){
+        if(!placementChanged(error))throw error;
+        const next=await review(index);
+        if(!next)throw new UploadStoppedError();
+        confirmations.splice(index,next.length,...next);
+        await send();
+       }
+       transfer.complete();
       }
-     }catch(e){if(!(e instanceof UploadStoppedError)){error=e;ctx.toast(e.message);}}finally{transfer.finish(error);busy=false;if(page.isConnected)await load();}
+     }catch(e){if(e instanceof UploadStoppedError)cancelled=true;else{error=e;ctx.toast(e.message);}}finally{activeTransfer?.finish(error,cancelled);busy=false;if(page.isConnected)await load();}
     };
    }
    if(data.expires)expiryTimer=setTimeout(()=>{dialogs().forEach(el=>$('.modal-close',el)?.click());load();},Math.min(2147483647,Math.max(1000,data.expires*1000-Date.now())));

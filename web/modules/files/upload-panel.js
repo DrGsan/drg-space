@@ -59,8 +59,8 @@ export function uploadPanel(entries,alive,close){
   },
   resume(){if(!stopped)setStatus(index<0?tText("files:preparing"):tText("files:objectOf", {value0:(index+1), value1:(entries.length)}));},
   complete(){completed+=entries[index].size;activeBytes=0;done++;rows[index].classList.remove('is-uploading');states[index].innerHTML=icon('check');ring=null;flush();},
-  finish(error){
-   const interrupted=stopped||!alive()||error;stop.hidden=true;closing.hidden=false;
+  finish(error,cancelled=false){
+   const interrupted=stopped||cancelled||!alive()||error;stop.hidden=true;closing.hidden=false;
    const message=error?error.message:interrupted?tText("files:uploadStoppedUploadedFilesSaved"):tText("files:completeObjectsUploadedOutOf", {value0:(done), value1:(entries.length)});
    setStatus(message);status.title=message;hint.textContent=interrupted?tText("files:uploadedFilesSaved"):tText("files:allFilesSavedToDrgDrive");
    states.forEach((node,i)=>{if(i===index&&ring){node.textContent=error?tText("files:error"):tText("files:notUploaded");rows[i].classList.remove('is-uploading');}else if(i>index)node.textContent=tText("files:notUploaded");});

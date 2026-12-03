@@ -1316,6 +1316,8 @@
   "fileZipRestartDownload": "ZIP range requests are unavailable. Restart using the same download attempt.",
   "fileRetentionNeedsExpiry": "Choose a finite link expiry to enable automatic deletion.",
   "fileRetentionUnlimitedLink": "A file has a link with no expiry, possibly through a folder. Set its expiry or turn off automatic deletion first.",
+  "filePlacementDeadlinePassed": "The folder’s scheduled deletion time has passed. Change it before adding files.",
+  "filePlacementChanged": "The scheduled deletion time or the selection has changed. Review and confirm the operation again.",
   "fileRetentionEmpty": "This folder has no files to schedule for deletion.",
   "fileRetentionChanged": "The files, links or dates changed. Review and confirm the deletion schedule again.",
   "fileShareLimitChanged": "The download limit settings changed. Reopen the link in the list.",
