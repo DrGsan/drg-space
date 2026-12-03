@@ -27,8 +27,11 @@ export async function adminFlow(page,browser,totp,ownerRecovery){
   const dialog=()=>page.getByRole('dialog').last();
   const noteStats=()=>dialog().locator('.admin-account-facts>div').filter({has:page.getByText('Заметки / напоминания / изображения',{exact:true})}).locator('dd');
   await account().locator('[data-open-admin-user]').click();await expect(noteStats()).toHaveText(/^1 \/ /);await dialog().getByRole('button',{name:'Ссылка сброса пароля',exact:true}).click();await dialog().getByRole('button',{name:'Создать ссылку сброса',exact:true}).click();
-  const resetUrl=await dialog().getByLabel('Ссылка сброса пароля').inputValue();await dialog().getByRole('button',{name:'Закрыть',exact:true}).click();
-  await guest.goto(resetUrl);await guest.getByLabel('Новый пароль',{exact:true}).fill(newPassword);await guest.getByLabel('Повторите пароль').fill(newPassword);await guest.getByRole('button',{name:'Сменить пароль',exact:true}).click();await enroll(newPassword);await expect(guest.getByRole('heading',{name:'Привет, managed.'})).toBeVisible();
+  const resetMessage=await dialog().getByLabel('Сообщение для получателя').inputValue();
+  const resetUrl=resetMessage.split('\n').find(line=>line.startsWith('http'));
+  expect(resetMessage).toContain('Ссылка одноразовая и действует до');
+  await dialog().getByRole('button',{name:'Закрыть',exact:true}).click();
+  await guest.goto(resetUrl);await guest.getByLabel('Новый пароль',{exact:true}).fill(newPassword);await guest.getByLabel('Повторите пароль').fill(newPassword);await guest.getByRole('button',{name:'Сохранить пароль',exact:true}).click();await expect(guest.getByRole('heading',{name:'Пароль изменён'})).toBeVisible();await enroll(newPassword);await expect(guest.getByRole('heading',{name:'Привет, managed.'})).toBeVisible();
   await account().locator('[data-open-admin-user]').click();await dialog().getByRole('button',{name:'Сбросить 2FA',exact:true}).click();await dialog().getByRole('button',{name:'Сбросить 2FA',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
   await guest.reload();await guest.getByLabel('Логин',{exact:true}).fill('managed');await guest.getByLabel('Пароль',{exact:true}).fill(newPassword);await guest.locator('#auth-form button[type=submit]').click();await expect(guest.getByRole('heading',{name:'Настроим 2FA'})).toBeVisible();
   const newCodes=await enroll(newPassword);await appSection(guest, 'Заметки');await expect(guest.getByText('Данные управляемого аккаунта',{exact:true}).first()).toBeVisible();

@@ -9,7 +9,7 @@ from app.protection import trusted_proxy
 
 
 LOGIN_PATHS = {
-    '/api/login', '/api/register', '/api/setup', '/api/password-reset',
+    '/api/login', '/api/register', '/api/setup', '/api/password-reset', '/api/password-reset/status',
     '/api/password-hint', '/api/passkeys/options', '/api/passkeys/verify',
     '/api/native/passkeys/start', '/api/native/passkeys/exchange',
     '/api/2fa/verify', '/api/2fa/skip', '/api/2fa/enroll',

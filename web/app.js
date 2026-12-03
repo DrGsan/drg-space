@@ -45,6 +45,7 @@ import {mountAccountDeletion} from './modules/profile/account-deletion.js';
 import {mountProfileSettings,avatarMarkup,displayName} from './modules/profile/index.js';
 import { mountAppearanceSettings } from "./modules/appearance/index.js";
 import { mountEnrollment } from "./modules/security/enrollment.js";
+import { mountPasswordReset } from "./modules/security/password-reset.js";
 import { invitationDisclosure } from "./core/registration-invite.js";
 import { requireStrongPassword } from "./core/passwords.js";
 import { csrfCookie, refreshSession } from "./core/auth.js";
@@ -278,9 +279,14 @@ function renderAuthScreen(mode = "login", message = "", existingInvite = false) 
     }catch(error){motion('error');throw error;}finally{authBusy=false;}
   });
 }
-function enrollment() {
+function enrollment(passwordChanged = false) {
   root.querySelector('#auth-form')?.dispatchEvent(new Event('drg-auth-close'));
-  root.innerHTML=`<main class="enroll"><a class="brand" href="/">${brand()}</a><div class="auth-card"><span class="tag">${tHtml("app:accountSecurity")}</span><h2>${tHtml("app:setUp2Fa")}</h2><p class="muted">${tHtml("app:scanTheQrCodeOrEnterTheKey")}</p><div id="enroll-flow"></div>${!['owner','admin'].includes(state.me.role)?`<button class="secondary" id="skip-enrollment">${tHtml("app:setUpLater")}</button>`:''}<button class="text-link" id="logout">${tHtml("app:signOut")}</button></div></main>`;
+  const canSkip = !['owner', 'admin'].includes(state.me.role);
+  const heading = passwordChanged ? 'app:resetPasswordDone' : 'app:setUp2Fa';
+  const instructions = passwordChanged
+    ? (canSkip ? 'app:resetPasswordMemberNext' : 'app:resetPasswordAdminNext')
+    : 'app:scanTheQrCodeOrEnterTheKey';
+  root.innerHTML=`<main class="enroll"><a class="brand" href="/">${brand()}</a><div class="auth-card"><span class="tag">${tHtml("app:accountSecurity")}</span><h2>${tHtml(heading)}</h2><p class="muted">${tHtml(instructions)}</p><div id="enroll-flow"></div>${canSkip?`<button class="secondary" id="skip-enrollment">${tHtml("app:setUpLater")}</button>`:''}<button class="text-link" id="logout">${tHtml("app:signOut")}</button></div></main>`;
   $('#logout').onclick=logout;
   mountPublicLanguage(root.querySelector('.auth-header'));
   const finish=async result=>{
@@ -776,6 +782,7 @@ async function start() {
   void pushClient.refreshWorker();
   if(location.pathname.startsWith('/call/'))return mountGuestCall(root,location.pathname.split('/')[2],{brand:brand(),toast});
   try {
+    if(location.pathname.startsWith("/reset-password/"))return await mountPasswordReset(root,location.pathname.split('/')[2],{api,brand:brand(),complete:passwordResetComplete});
     try {
       state.me = await readWorkspaceAccount();
       csrf = state.me.csrf;
@@ -783,7 +790,6 @@ async function start() {
       if (e.status !== 401) throw e;
     }
     if(location.pathname.startsWith("/expense-share/"))return expenseSharedScreen();
-    if(location.pathname.startsWith("/reset-password/"))return resetPasswordScreen();
     if (location.pathname.startsWith("/f/")) return fileSharedScreen();
     if (location.pathname.startsWith("/share/")) return sharedScreen();
     if (state.me) {
@@ -809,10 +815,24 @@ async function expenseSharedScreen(){
   const token=location.pathname.split('/')[2],languageBar=document.querySelector('.public-language-bar');clearTimeout(expiryTimer);
   try{const e=await api('/shared-expenses/'+token);expiryTimer=setTimeout(()=>expenseSharedScreen(),Math.max(1000,Math.min(e.share_expires*1000-Date.now(),2147483647)));root.innerHTML=`<main class="expense-public"><header class="expense-public-header"><a class="brand" href="/">${brand()}</a><div data-expense-language></div></header><section class="panel"><h1>${esc(e.title)}</h1><p class="hint">${tHtml("app:linkIsAvailableUntil", {value0:(date(e.share_expires))})}</p>${expenseReport(e,false,token)}</section></main>`;if(languageBar)$('[data-expense-language]',root).append(languageBar);bindExpensePhotos(root,e,{token});}catch(e){root.innerHTML=`<main class="enroll"><section class="auth-card"><h2>${tHtml("app:billDetailsAreUnavailable")}</h2><p>${esc(e.message)}</p><a href="/">${tHtml("app:goToHome")}</a></section></main>`;if(languageBar)document.body.prepend(languageBar);}
 }
-function resetPasswordScreen(){
-  const token=location.pathname.split('/')[2];
-  root.innerHTML=`<main class="enroll"><section class="auth-card"><h2>${tHtml("app:newPassword")}</h2><p class="muted">${tHtml("app:thisIsASingleUseLinkChangingThe")}</p><form data-reset-password><label>${tHtml("app:newPassword")}<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label><label>${tHtml("app:repeatPassword")}<input name="repeat" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label><label>${tHtml("app:hintOptional")}<input name="password_hint" maxlength="200" placeholder="${tHtml("app:doNotEnterThePasswordItself")}"></label><button class="primary" type="submit">${tHtml("app:changePassword")}</button></form></section></main>`;
-  formBind($('[data-reset-password]'),async f=>{requireStrongPassword(f.get('password'));if(f.get('password')!==f.get('repeat'))throw new Error(tText("app:passwordsDoNotMatch"));await api('/password-reset','POST',{token,password:f.get('password'),password_hint:f.get('password_hint')});state.me=await api('/me');history.replaceState({},'', '/');enrollment();});
+async function passwordResetComplete() {
+  history.replaceState({}, '', '/');
+  // Keep the language of the recovery page through the confirmation step.
+  acceptAccountLanguage = false;
+  try {
+    state.me = await api('/me', 'GET', undefined, true, {}, {timeoutMs: 15000});
+    enrollment(true);
+  } catch (error) {
+    root.innerHTML = `<main class="enroll"><a class="brand" href="/">${brand()}</a><section class="auth-card">
+      <h2>${tHtml('app:resetPasswordDone')}</h2><p class="error" role="alert">${esc(error.message)}</p>
+      <button class="primary" data-reset-continue>${tHtml('app:retry')}</button>
+      <a class="text-link" href="/">${tHtml('app:signIn')}</a>
+    </section></main>`;
+    $('[data-reset-continue]', root).onclick = event => {
+      event.currentTarget.disabled = true;
+      return passwordResetComplete();
+    };
+  }
 }
 async function fileSharedScreen(){return mountSharedFiles(root,{...context(),login:()=>authScreen()},location.pathname.split('/')[2]);}
 start();

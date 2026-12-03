@@ -19,8 +19,10 @@ class Policy(BaseModel):
     admin_password:str|None=Field(default=None,min_length=1,max_length=256)
 class Proof(BaseModel):
     admin_password:str|None=Field(default=None,min_length=1,max_length=256)
-class Reset(BaseModel):
+class ResetTicket(BaseModel):
     token:str=Field(min_length=40,max_length=100)
+
+class Reset(ResetTicket):
     password:NewPassword
     password_hint:str=Field(default='',max_length=200)
 
@@ -62,14 +64,26 @@ def create_registration_router(db,session,owner,tokens,protection,check_password
             if uid==s['user_id']:fail(422,localized_message('changeYourPasswordInTheSecuritySection'))
             from app.secret_vault import prevent_factor_reset
             prevent_factor_reset(c,uid,fail)
-            c.execute('DELETE FROM password_resets WHERE user_id=? OR expires<=?',(uid,now()))
-            c.execute('INSERT INTO password_resets VALUES(?,?,?,?)',(tokens.digest(token),uid,now()+RESET_SECONDS,now()))
-        return {'url':public_url+'/reset-password/'+token,'expires':now()+RESET_SECONDS}
+            stamp=now()
+            expires=stamp+RESET_SECONDS
+            c.execute('DELETE FROM password_resets WHERE user_id=? OR expires<=?',(uid,stamp))
+            c.execute('INSERT INTO password_resets VALUES(?,?,?,?)',(tokens.digest(token),uid,expires,stamp))
+        return {'url':public_url+'/reset-password/'+token,'expires':expires}
+
+    def reset_ticket(c, token):
+        return c.execute('SELECT user_id FROM password_resets WHERE token=? AND expires>?',(tokens.digest(token),now())).fetchone()
+
+    @r.post('/api/password-reset/status')
+    def reset_status(data:ResetTicket,request:Request):
+        protection.rate(request,'password-reset-status',30)
+        with db() as c:
+            return {'available':reset_ticket(c,data.token) is not None}
+
     @r.post('/api/password-reset')
     def reset(data:Reset,request:Request,response:Response):
         protection.rate(request,'password-reset',20)
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');ticket=c.execute('SELECT * FROM password_resets WHERE token=? AND expires>?',(tokens.digest(data.token),now())).fetchone()
+            c.execute('BEGIN IMMEDIATE');ticket=reset_ticket(c,data.token)
             if not ticket:fail(403,localized_message('linkUsedOrExpired'))
             from app.secret_vault import prevent_factor_reset
             prevent_factor_reset(c,ticket['user_id'],fail)

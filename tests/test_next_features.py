@@ -42,19 +42,30 @@ def test_admin_open_registration_and_member_cannot_change_policy():
     ok(c.put('/api/admin/registration',json={'enabled':False,'admin_password':'Owner-password-123'}))
     assert client().post('/api/register',json={'login':'public2','password':'Friend-password-123'}).status_code==403
 
-def test_reset_link_single_use_clears_2fa_sessions_and_requires_password_rules():
+def test_reset_link_single_use_clears_2fa_sessions_and_requires_password_rules(monkeypatch):
     c,_,_=owner();g,_=member(c);uid=ok(g.get('/api/me'))['id']
     assert g.post('/api/admin/users/'+uid+'/password-reset',json={'admin_password':'Friend-password-123'}).status_code==403
     first=ok(c.post('/api/admin/users/'+uid+'/password-reset',json={'admin_password':'Owner-password-123'}))
     second=ok(c.post('/api/admin/users/'+uid+'/password-reset',json={'admin_password':'Owner-password-123'}));anonymous=client()
+    status='/api/password-reset/status'
+    assert ok(anonymous.post(status,json={'token':first['url'].split('/')[-1]}))=={'available':False}
     assert anonymous.post('/api/password-reset',json={'token':first['url'].split('/')[-1],'password':'New-password-123'}).status_code==403
     data={'token':second['url'].split('/')[-1],'password':'New-password-123','password_hint':'new hint'}
+    for _ in range(2):
+        response=anonymous.post(status,json={'token':data['token']})
+        assert ok(response)=={'available':True}
+        assert response.headers['cache-control']=='no-store'
+    assert anonymous.get('/api/me').status_code==401
     assert anonymous.post('/api/password-reset',json={**data,'password':'short'}).status_code==422
     result=ok(anonymous.post('/api/password-reset',json=data));anonymous.headers['x-csrf-token']=result['csrf']
     assert g.get('/api/me').status_code==401
     assert not anonymous.get('/api/me').json()['two_factor'];assert anonymous.get('/api/me').json()['needs_enrollment']
     assert client().post('/api/password-reset',json=data).status_code==403
+    assert ok(client().post(status,json={'token':data['token']}))=={'available':False}
     result=ok(anonymous.post('/api/2fa/skip'));anonymous.headers['x-csrf-token']=result['csrf'];assert anonymous.get('/api/notes').status_code==200
+    expiring=ok(c.post('/api/admin/users/'+uid+'/password-reset',json={'admin_password':'Owner-password-123'}))
+    monkeypatch.setattr(m,'now',lambda:expiring['expires'])
+    assert ok(client().post(status,json={'token':expiring['url'].split('/')[-1]}))=={'available':False}
 
 def test_hint_requires_three_failures_cookie_and_matching_ip_and_not_in_me():
     c,_,_=owner();g=skip_member(c,hint='Памятная дата без самого пароля')
