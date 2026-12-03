@@ -1,5 +1,11 @@
 # Updating DrG Space
 
+## 5.4.8
+
+Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database and Notes assistant access settings are compatible. No migration or configuration changes are required.
+
+To change Notes assistant access, open the account’s details under Administration → Accounts and data. Access remains off by default for new accounts.
+
 ## 5.4.7
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database and file schedules are compatible. No migration or configuration changes are required.
