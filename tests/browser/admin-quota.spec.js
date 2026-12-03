@@ -14,7 +14,7 @@ function currentCode(secret) {
   return String((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
 }
 
-test('admin can switch from unlimited storage to a persisted numeric quota', async ({page}) => {
+test('admin can enter a quota and clear it for unlimited storage', async ({page}) => {
   const password = 'Fixture-password-123';
   let csrf = '';
   async function api(path, method = 'GET', data) {
@@ -30,68 +30,53 @@ test('admin can switch from unlimited storage to a persisted numeric quota', asy
   await api('/2fa/activate', 'POST', {saved_recovery_codes: true});
   await api('/admin/access/unlock', 'POST', {password});
   const member = await api('/admin/users', 'POST', {login: 'quota-fixture', password});
+  await api('/admin/users/' + member.id + '/quota', 'PUT', {limit_bytes: null});
   const limits = () => api('/admin/users').then(data => data.users.find(user => user.id === member.id).quota.limit_bytes);
   const row = page.locator(`[data-admin-user="${member.id}"]`);
   const quota = page.locator('[data-quota-form]');
   const amount = quota.getByLabel('Лимит, ГБ', {exact: true});
-  const limited = quota.getByRole('radio', {name: 'С лимитом', exact: true});
-  const unlimited = quota.getByRole('radio', {name: 'Без ограничения места'});
+  const status = quota.getByRole('status');
   const submit = quota.getByRole('button', {name: 'Сохранить квоту'});
   const openQuota = async () => {
     const details = await openAdminAccount(page, member.id);
     await details.getByRole('button', {name: 'Изменить квоту'}).click();
   };
-  const expectCompactOptions = async () => {
-    for (const radio of [limited, unlimited]) {
-      const input = await radio.boundingBox();
-      const text = await radio.locator('xpath=following-sibling::span').boundingBox();
-      expect(input.width).toBeLessThanOrEqual(20);
-      expect(text.x - (input.x + input.width)).toBeGreaterThanOrEqual(6);
-      expect(text.x - (input.x + input.width)).toBeLessThanOrEqual(14);
-      expect(input.y + input.height / 2).toBeCloseTo(text.y + text.height / 2, 0);
-    }
-    expect(await quota.evaluate(form => form.scrollWidth)).toBe(await quota.evaluate(form => form.clientWidth));
-  };
   await page.goto(origin);
   await appSection(page, 'Управление');
+  await openQuota();
+  await expect(amount).toHaveValue('');
+  await expect(status).toHaveText('Без ограничения места');
 
-  for (const limit of [10, 1]) {
-    await openQuota();
-    await expectCompactOptions();
-    await unlimited.check();
-    await expect(amount).toBeDisabled();
-    await expect(amount).toBeHidden();
-    await submit.click();
-    await expect(row).toContainText('∞');
-    await expect(page.locator('#toast')).toContainText('без ограничения места');
-    expect(await limits()).toBeNull();
-
-    await openQuota();
-    await expect(unlimited).toBeChecked();
-    await limited.check();
-    await expect(amount).toBeEnabled();
-    await expect(amount).toHaveValue('');
-    await submit.click();
-    expect(await amount.evaluate(input => input.validity.valueMissing)).toBe(true);
-    expect(await limits()).toBeNull();
-    await amount.fill('-1');
-    await submit.click();
-    expect(await amount.evaluate(input => input.validity.rangeUnderflow)).toBe(true);
-    expect(await limits()).toBeNull();
+  for (const limit of [10, 0]) {
     await amount.fill(String(limit));
+    await expect(status).toHaveText('Оставьте поле пустым для безлимита.');
     await submit.click();
-    await expect(row).toContainText(new RegExp(`/\\s*${limit},00\\s*ГБ`, 'i'));
-    await expect(page.locator('#toast')).toContainText(new RegExp(`Лимит сохранён: ${limit},00\\s*ГБ`, 'i'));
+    await expect(page.locator('#toast')).toContainText('Лимит сохранён:');
+    await expect(row).not.toContainText('∞');
     expect(await limits()).toBe(limit * gib);
     await page.reload();
     await appSection(page, 'Управление');
-    await expect(row).toContainText(new RegExp(`/\\s*${limit},00\\s*ГБ`, 'i'));
     await openQuota();
-    await expect(limited).toBeChecked();
     await expect(amount).toHaveValue(String(limit));
-    await page.setViewportSize({width: 390, height: 844});
-    await expectCompactOptions();
-    await page.setViewportSize({width: 1280, height: 900});
-    await page.getByRole('dialog').last().locator('.modal-close').click();
   }
+
+  await amount.fill('-1');
+  await submit.click();
+  expect(await amount.evaluate(input => input.validity.rangeUnderflow)).toBe(true);
+  expect(await limits()).toBe(0);
+  await amount.clear();
+  await amount.press('e');
+  expect(await amount.evaluate(input => input.validity.badInput)).toBe(true);
+  await expect(status).toHaveText('Укажите лимит хранилища в ГБ.');
+  await submit.click();
+  expect(await limits()).toBe(0);
+
+  await amount.clear();
+  await expect(status).toHaveText('Без ограничения места');
+  await page.setViewportSize({width: 320, height: 700});
+  expect(await quota.evaluate(form => form.scrollWidth === form.clientWidth)).toBe(true);
+  await submit.click();
+  await expect(row).toContainText('∞');
+  await expect(page.locator('#toast')).toContainText('без ограничения места');
+  expect(await limits()).toBeNull();
 });

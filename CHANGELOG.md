@@ -2,9 +2,9 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.4.6-rc.2] — 2026-12-03 — Clear storage quota controls
+## [5.4.6-rc.3] — 2026-12-03 — Clear storage quota controls
 
-- Administrators can switch an account from unlimited storage to a numeric quota and see the saved limit.
+- Administrators can enter a storage quota or leave the field empty for unlimited storage. The saved limit is shown in the account list.
 
 ## [5.4.5] — 2026-12-03 — Clearer password reset links
 

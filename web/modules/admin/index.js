@@ -68,36 +68,31 @@ function mountAdminContent(host,ctx){
         const limit = user.quota.limit_bytes;
         const el = ctx.modal(`<h2>${tHtml('admin:quota2', {value0:esc(user.login)})}</h2>
           <form data-quota-form>
-            <fieldset class="admin-quota-modes">
-              <legend>${tHtml('admin:quotaMode')}</legend>
-              <label class="admin-quota-option">
-                <input name="mode" type="radio" value="limited" ${limit === null ? '' : 'checked'}>
-                <span>${tHtml('admin:quotaLimited')}</span>
-              </label>
-              <label class="admin-quota-option">
-                <input name="mode" type="radio" value="unlimited" ${limit === null ? 'checked' : ''}>
-                <span>${tHtml('admin:noStorageLimit')}</span>
-              </label>
-            </fieldset>
-            <div data-quota-amount>
-              <label>${tHtml('admin:storageGb')}<input name="gb" type="number" min="0" step="any" max="102400" value="${limit === null ? '' : limit / gib}" required></label>
-              <p class="hint">${tHtml('admin:ifTheNewQuotaIsSmallerThanThe')}</p>
-            </div>
+            <label>
+              ${tHtml('admin:storageGb')}
+              <input name="gb" type="number" min="0" step="any" max="102400" value="${limit === null ? '' : limit / gib}" aria-describedby="admin-quota-status">
+            </label>
+            <p class="hint" id="admin-quota-status" role="status"></p>
+            <p class="hint" data-quota-warning>${tHtml('admin:ifTheNewQuotaIsSmallerThanThe')}</p>
             <button type="submit" class="primary">${tHtml('admin:saveQuota')}</button>
           </form>`);
         el.classList.add('admin-quota-dialog');
         const form = $('[data-quota-form]',el);
         const amount = form.elements.gb;
-        const updateMode = () => {
-          const limited = form.elements.mode.value === 'limited';
-          amount.disabled = !limited;
-          $('[data-quota-amount]',form).hidden = !limited;
+        const status = $('#admin-quota-status',form);
+        const warning = $('[data-quota-warning]',form);
+        const updateHint = () => {
+          const valid = amount.validity.valid;
+          const empty = amount.value === '';
+          status.textContent = !valid ? tText('admin:quotaEnterAmount')
+            : empty ? tText('admin:noStorageLimit') : tText('admin:quotaEmptyIsUnlimited');
+          warning.hidden = empty || !valid;
         };
-        form.addEventListener('change',updateMode);
-        updateMode();
-        formBind(form,async values=>{
-          const limit_bytes = values.get('mode') === 'unlimited' ? null : Math.round(amount.valueAsNumber * gib);
-          if (limit_bytes !== null && !Number.isSafeInteger(limit_bytes)) throw new Error(tText('admin:quotaEnterAmount'));
+        amount.addEventListener('input',updateHint);
+        updateHint();
+        formBind(form,async()=>{
+          if (!amount.validity.valid) throw new Error(tText('admin:quotaEnterAmount'));
+          const limit_bytes = amount.value === '' ? null : Math.round(amount.valueAsNumber * gib);
           const saved = await ctx.api('/admin/users/'+user.id+'/quota','PUT',{limit_bytes});
           $('.modal-close',el).click();
           ctx.toast(saved.limit_bytes === null ? tText('admin:quotaUnlimitedSaved')
