@@ -16,7 +16,7 @@ from app.auth_tokens import AuthTokens
 from app.protection import Protection
 from app.avatar_presets import default_profile
 from app.modules.appearance import new_account_appearance
-from app.passwords import NewPassword
+from app.passwords import NewPassword,PASSWORD_REQUIRES_FACTOR
 from app.version import APP_VERSION, APP_RELEASE, release_for_language
 from pydantic import BaseModel, Field
 from pydantic import ConfigDict, StrictBool
@@ -403,8 +403,15 @@ def login(data: Credentials, request: Request, response: Response):
             return response
         fail(401,localized_message('incorrectUsernameOrPassword'))
     protection.success(request,'login',target)
-    disabled=u['role']!='admin' and json.loads(u['settings']).get('_two_factor_disabled') is True
-    return {'csrf':issue(response,u['id'],not bool(u['totp']),request=request),'needs_2fa':bool(u['totp']),'needs_enrollment':not bool(u['totp']) and not disabled}
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        current=c.execute('SELECT password,totp,settings,role FROM users WHERE id=?',(u['id'],)).fetchone()
+        if not current or current['password']!=u['password'] or current['totp']!=u['totp'] or current['role']!=u['role']:
+            fail(401,localized_message('incorrectUsernameOrPassword'))
+        current_settings=json.loads(current['settings'])
+        disabled=current['role']!='admin' and not current_settings.get(PASSWORD_REQUIRES_FACTOR) and current_settings.get('_two_factor_disabled') is True
+        csrf=issue(response,u['id'],not bool(current['totp']),connection=c,request=request)
+    return {'csrf':csrf,'needs_2fa':bool(u['totp']),'needs_enrollment':not bool(u['totp']) and not disabled}
 
 def consume_totp(uid, code):
     with db() as c:
@@ -467,7 +474,7 @@ def me(request: Request):
         flag=c.execute("SELECT value FROM federation_metadata WHERE key='enabled'").fetchone()
         federation_enabled=bool(flag and flag[0]=='true' and federation_service.identity)
         notes_assistant_enabled=enabled_for_account(c,s)
-    return {'federation_enabled':federation_enabled,'notes_assistant_enabled':notes_assistant_enabled,'id':s['user_id'],'login':s['login'],'role':s['role'],'role_label':ROLE_LABELS[s['role']],'csrf':s['csrf'],'verified':bool(s['verified']),'two_factor':bool(s['totp']),'needs_enrollment':s['stage']=='enrollment','access_expires':s['access_expires'],'app_version':APP_VERSION,'app_release':release_for_language(APP_RELEASE,recipient_language(settings,current_language.get())),'account_deletion':s.get('account_deletion') if s['verified'] and s['stage']=='full' else None,'people_names':names(json.loads(s['settings'])) if s['verified'] and s['stage']=='full' else {},'settings':settings}
+    return {'federation_enabled':federation_enabled,'notes_assistant_enabled':notes_assistant_enabled,'id':s['user_id'],'login':s['login'],'role':s['role'],'role_label':ROLE_LABELS[s['role']],'csrf':s['csrf'],'verified':bool(s['verified']),'two_factor':bool(s['totp']),'password_requires_2fa':bool(json.loads(s['settings']).get(PASSWORD_REQUIRES_FACTOR)),'reset_enrollment':s['reset_enrollment'],'needs_enrollment':s['stage']=='enrollment','access_expires':s['access_expires'],'app_version':APP_VERSION,'app_release':release_for_language(APP_RELEASE,recipient_language(settings,current_language.get())),'account_deletion':s.get('account_deletion') if s['verified'] and s['stage']=='full' else None,'people_names':names(json.loads(s['settings'])) if s['verified'] and s['stage']=='full' else {},'settings':settings}
 
 @app.get('/api/app-update')
 def app_update(request: Request):

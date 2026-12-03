@@ -17,7 +17,7 @@ from app.backups import Backups,BackupError,MAX_BACKUP
 from app.storage import blocking
 from app.archive_stream import receive_archive,maximum_upload
 from app.modules.social import clean_chat_widgets
-from app.passwords import NewPassword,clear_enrollment
+from app.passwords import NewPassword,PASSWORD_REQUIRES_FACTOR,clear_enrollment
 from app.data_crypto import media_store
 from app.modules.profile import AVATAR_LIMIT,thumbnail,profile_name,save_avatar,select_preset
 from app.avatar_presets import PRESETS,default_profile,artwork
@@ -324,7 +324,9 @@ def create_admin_router(db,owner,fail,check_password,hash_password,protection,no
             c.execute('BEGIN IMMEDIATE');managed_user(c,uid,s,now(),fail)
             if uid==s['user_id']:tokens.require_trusted(c,s)
             clear_passkeys(c,uid)
-            c.execute('UPDATE users SET password=? WHERE id=?',(hashed,uid));reset_sessions(c,uid)
+            settings=json.loads(c.execute('SELECT settings FROM users WHERE id=?',(uid,)).fetchone()[0])
+            clear_enrollment(settings);settings.pop(PASSWORD_REQUIRES_FACTOR,None)
+            c.execute('UPDATE users SET password=?,settings=? WHERE id=?',(hashed,json.dumps(settings),uid));reset_sessions(c,uid)
             c.execute('DELETE FROM password_resets WHERE user_id=?',(uid,))
         if uid==s['user_id']:tokens.clear_cookies(response)
         return {'ok':True,'can_manage':True,'current':uid==s['user_id']}
@@ -339,6 +341,8 @@ def create_admin_router(db,owner,fail,check_password,hash_password,protection,no
             if uid==s['user_id']:tokens.require_trusted(c,s)
             clear_passkeys(c,uid)
             user=c.execute('SELECT settings,totp FROM users WHERE id=?',(uid,)).fetchone();settings=json.loads(user['settings']);clear_enrollment(settings);settings.pop('_two_factor_disabled',None)
+            if settings.get(PASSWORD_REQUIRES_FACTOR):
+                fail(409,localized_message('useRegularPasswordBeforeDisabling2Fa'))
             if user['totp']:settings['_previous_totp_hash']=hashlib.sha256(cipher.decrypt(user['totp'].encode())).hexdigest()
             c.execute('UPDATE users SET totp=NULL,last_counter=-1,settings=? WHERE id=?',(json.dumps(settings),uid))
             c.execute('DELETE FROM recovery_codes WHERE user_id=?',(uid,));reset_sessions(c,uid)

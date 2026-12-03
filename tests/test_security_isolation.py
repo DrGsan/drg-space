@@ -37,7 +37,7 @@ def test_closed_logins_keep_existing_accounts_but_cover_all_entry_paths(monkeypa
     mode(admin,secret,monkeypatch,'logins_closed',600)
     assert guest.get('/api/me').status_code==200
     visitor=client()
-    for path in ('/api/login','/api/register','/api/setup','/api/password-reset',
+    for path in ('/api/login','/api/register','/api/setup','/api/password-reset','/api/password-reset/status',
                  '/api/passkeys/options','/api/passkeys/verify','/api/2fa/verify','/api/2fa/skip',
                  '/api/native/passkeys/start','/api/native/passkeys/exchange'):
         result=visitor.post(path,json={})

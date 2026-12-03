@@ -2,6 +2,13 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.4.5] — 2026-12-03 — Clearer password reset links
+
+- Administrators can copy a password reset message with instructions and an expiration time.
+- The recovery page shows password requirements, checks both entries as you type, and explains the next step.
+- Changing a password in Security settings uses the same requirements and live feedback.
+- The password form can offer a shorter password with required 2FA and shows five distinct feedback levels.
+
 ## [5.4.4] — 2026-12-03 — Notes assistant access and update notices
 
 - Choose which local accounts can use the notes assistant, and manage the selected accounts together.

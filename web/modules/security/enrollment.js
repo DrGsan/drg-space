@@ -2,10 +2,9 @@ import {tText,tHtml} from "../../core/i18n.js";
 import QRCode from 'qrcode';
 import { $,esc,formBind } from '../../core/ui.js';
 
-export function mountEnrollment(host,ctx,onActivated,finishLabel=tText("security:enable2Fa")){
+export function mountEnrollment(host,ctx,onActivated,finishLabel=tText("security:enable2Fa"),initial=null){
   host.innerHTML=`<form data-enroll><label>${tHtml("security:verifyPassword")}<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label><button class="primary" type="submit">${tHtml("security:setUpAuthenticator")}</button></form><div data-enroll-next></div>`;
-  formBind($('[data-enroll]',host),async form=>{
-    const result=await ctx.api('/2fa/enroll','POST',{password:form.get('password')});
+  const showAuthenticator=async result=>{
     const qr=await QRCode.toDataURL(result.uri,{width:220,margin:1});
     if(!host.isConnected)return;
     $('[data-enroll]',host).hidden=true;
@@ -25,5 +24,12 @@ export function mountEnrollment(host,ctx,onActivated,finishLabel=tText("security
         await onActivated(activated);
       });
     });
+  };
+  if(initial){
+    $('[data-enroll]',host).hidden=true;
+    showAuthenticator(initial).catch(error=>ctx.toast(error.message));
+  }
+  else formBind($('[data-enroll]',host),async form=>{
+    await showAuthenticator(await ctx.api('/2fa/enroll','POST',{password:form.get('password')}));
   });
 }

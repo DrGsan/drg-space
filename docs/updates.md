@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.4.5
+
+Rebuild the app with the existing Compose files, environment, database, and data volumes. No database migration or configuration change is required. If you need to downgrade after users have chosen shorter passwords with required 2FA, have those users set a standard password first. Versions before 5.4.5 do not enforce the new rule for turning off 2FA.
+
 ## 5.4.2
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database schema, data volumes, and settings are compatible. Deploy this server update before rolling out native clients that edit inline images in shared notes.

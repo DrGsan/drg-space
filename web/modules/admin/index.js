@@ -1,4 +1,4 @@
-import {tText,tHtml} from "../../core/i18n.js";
+import {locale,tText,tHtml} from "../../core/i18n.js";
 import {adminWorkspace} from './access.js';
 import {mountRegistration} from './invitations.js';
 import {managedFriends} from './friends.js';
@@ -84,7 +84,26 @@ function mountAdminContent(host,ctx){
     formBind($('[data-admin-action]',el),async form=>{
       if(kind==='password'){
         const result=await ctx.api('/admin/users/'+user.id+'/password-reset','POST',Object.fromEntries(form));
-        el.querySelector('[data-admin-action]').innerHTML=`<label>${tHtml("admin:passThisLinkToTheUser")}<input readonly value="${esc(result.url)}" aria-label="${tHtml("admin:passwordResetLink")}"></label><p class="hint">${tHtml("admin:validUntilRepeatingTheLinkCancelsThePrevious", {value0:(date(result.expires))})}</p>`;return;
+        const expires = new Intl.DateTimeFormat(locale(), {
+          year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+        }).format(result.expires * 1000);
+        const action = $('[data-admin-action]', el);
+        action.innerHTML = `<label>${tHtml('admin:resetPasswordMessage')}<textarea readonly rows="6" data-password-reset-message></textarea></label>
+          <button type="button" class="primary" data-copy-password-reset>${tHtml('admin:copyResetPasswordMessage')}</button>
+          <p class="hint">${tHtml('admin:validUntilRepeatingTheLinkCancelsThePrevious', {value0: expires})}</p>`;
+        const message = $('[data-password-reset-message]', action);
+        message.value = tText('admin:resetPasswordMessageText', {url: result.url, expires});
+        $('[data-copy-password-reset]', action).onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(message.value);
+            ctx.toast(tText('admin:resetPasswordMessageCopied'));
+          } catch {
+            message.focus();
+            message.select();
+            ctx.toast(tText('notes:manuallyCopyTheSelectedText'));
+          }
+        };
+        return;
       }
       if(kind==='delete')await ctx.api('/admin/users/delete','POST',{...Object.fromEntries(form),user_id:user.id});
       else await ctx.api('/admin/users/'+user.id+(kind==='password'?'/password':'/reset-2fa'),kind==='password'?'PUT':'POST',Object.fromEntries(form));

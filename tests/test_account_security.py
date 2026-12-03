@@ -74,6 +74,7 @@ def test_change_password_keeps_only_new_current_session_and_requires_second_fact
     c,secret,codes=owner();second=other(codes)
     pending=client();r=pending.post('/api/login',json={'login':'owner','password':PASSWORD});pending.headers['x-csrf-token']=r.json()['csrf']
     old=copied(c.cookies.get('drg_session'),c.cookies.get('drg_refresh'),c.headers['x-csrf-token'])
+    assert c.put('/api/security/password',json={'password':PASSWORD,'new_password':'NoSpecialCharacter123','code':codes[1]}).status_code==422
     assert c.put('/api/security/password',json={'password':PASSWORD,'new_password':NEW_PASSWORD}).status_code==403
     assert c.put('/api/security/password',json={'password':'wrong','new_password':NEW_PASSWORD,'code':codes[1]}).status_code==403
     assert c.put('/api/security/password',json={'password':PASSWORD,'new_password':PASSWORD,'code':codes[1]}).status_code==422
@@ -100,11 +101,11 @@ def test_disabled_2fa_account_can_change_password_and_restore_backup():
     c,_,codes=owner();r=c.post('/api/security/2fa/disable',json={'password':PASSWORD,'code':codes[0]});c.headers['x-csrf-token']=r.json()['csrf']
     assert c.post('/api/admin/access/unlock',json={'password':PASSWORD}).status_code==200
     body=backup(c)
-    r=c.put('/api/security/password',json={'password':PASSWORD,'new_password':'НовыйНадёжныйПароль123'});assert r.status_code==200;c.headers['x-csrf-token']=r.json()['csrf']
+    r=c.put('/api/security/password',json={'password':PASSWORD,'new_password':'НовыйНадёжныйПароль123§'});assert r.status_code==200;c.headers['x-csrf-token']=r.json()['csrf']
     assert c.get('/api/me').status_code==200 and not c.get('/api/me').json()['two_factor']
     import base64
-    h=headers();h['x-admin-password-b64']=base64.b64encode('НовыйНадёжныйПароль123'.encode()).decode()
-    assert c.post('/api/admin/access/unlock',json={'password':'НовыйНадёжныйПароль123'}).status_code==200
+    h=headers();h['x-admin-password-b64']=base64.b64encode('НовыйНадёжныйПароль123§'.encode()).decode()
+    assert c.post('/api/admin/access/unlock',json={'password':'НовыйНадёжныйПароль123§'}).status_code==200
     assert c.post('/api/admin/backups/restore',content=body,headers=h).status_code==200
     r=c.post('/api/login',json={'login':'owner','password':PASSWORD});assert not r.json()['needs_enrollment'] and not r.json()['needs_2fa'];c.headers['x-csrf-token']=r.json()['csrf']
     assert c.get('/api/admin/users').status_code==423

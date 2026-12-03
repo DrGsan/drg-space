@@ -245,6 +245,47 @@ html.app-standalone:has(.auth-layout) { --mobile-canvas: var(--auth-bg); }
   text-align: center;
 }
 html.app-standalone .auth-layout { min-height: 100%; }
+
+.new-password-bars {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.new-password-bars > span {
+  height: 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  transition: background-color 140ms ease;
+}
+.new-password-strength[data-password-level="empty"] { visibility: hidden; }
+.new-password-strength[data-password-level="1"] { --password-feedback: #bf263d; }
+.new-password-strength[data-password-level="2"] { --password-feedback: #b94a20; }
+.new-password-strength[data-password-level="3"] { --password-feedback: #a36305; }
+.new-password-strength[data-password-level="4"] { --password-feedback: #405de5; }
+.new-password-strength[data-password-level="5"] { --password-feedback: #137548; }
+.new-password-bars > .filled { background-color: var(--password-feedback); }
+.new-password-strength > p,
+.new-password-match {
+  margin: 4px 0 0;
+  min-height: 1.4em;
+  font-size: .85rem;
+  line-height: 1.4;
+  color: var(--text);
+}
+.new-password-match[data-match="yes"] { font-weight: 600; }
+.new-password-match[data-match="no"] { color: #bf263d; }
+.password-factor-option { margin: 0 0 12px; }
+@media (prefers-color-scheme: dark) {
+  .new-password-strength[data-password-level="1"] { --password-feedback: #ff8291; }
+  .new-password-strength[data-password-level="2"] { --password-feedback: #fa9577; }
+  .new-password-strength[data-password-level="3"] { --password-feedback: #e7af52; }
+  .new-password-strength[data-password-level="4"] { --password-feedback: #9bb0ff; }
+  .new-password-strength[data-password-level="5"] { --password-feedback: #5cc18a; }
+  .new-password-match[data-match="no"] { color: var(--text); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-password-bars > span { transition: none; }
+}
 @media (max-width: 600px) {
   .auth-layout .auth-header { padding: 20px 18px 15px; }
   .auth-layout .brand-mark { width: 86px; height: 86px; }
