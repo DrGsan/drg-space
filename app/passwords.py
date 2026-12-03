@@ -1,6 +1,7 @@
 """One password policy for account creation and password changes."""
 from app.i18n import message as localized_message
 from typing import Annotated
+from unicodedata import category
 from pydantic import AfterValidator,Field
 
 def validate_password(value):
@@ -9,6 +10,13 @@ def validate_password(value):
     return value
 
 NewPassword=Annotated[str,Field(min_length=12,max_length=256),AfterValidator(validate_password)]
+
+def validate_reset_password(value):
+    if not any(category(character)[0] in ('P', 'S') for character in value):
+        raise ValueError(localized_message('resetPasswordRequiresSpecialCharacter'))
+    return value
+
+ResetPassword = Annotated[NewPassword, AfterValidator(validate_reset_password)]
 
 PENDING_KEYS=('_pending_totp','_pending_until','_pending_codes','_pending_counter','_pending_session')
 def clear_enrollment(settings):

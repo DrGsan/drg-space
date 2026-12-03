@@ -1,7 +1,7 @@
 {
-  "release5_4_5_rc_1Title": "Clearer password reset links",
-  "release5_4_5_rc_1Change1": "Administrators can copy a password reset message with instructions and an expiration time.",
-  "release5_4_5_rc_1Change2": "The recovery page explains password requirements, confirms the change, and shows the next sign-in step.",
+  "release5_4_5_rc_2Title": "Clearer password reset links",
+  "release5_4_5_rc_2Change1": "Administrators can copy a password reset message with instructions and an expiration time.",
+  "release5_4_5_rc_2Change2": "The recovery page shows live strength and match feedback, requires a special character, confirms the change, and shows the next sign-in step.",
   "release5_4_4Title": "Notes assistant access and update notices",
   "release5_4_4Change1": "Choose which local accounts can use the notes assistant, and manage the selected accounts together.",
   "release5_4_4Change2": "Update notices display the release number with a single v prefix.",

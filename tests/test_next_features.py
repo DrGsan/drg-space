@@ -57,6 +57,10 @@ def test_reset_link_single_use_clears_2fa_sessions_and_requires_password_rules(m
         assert response.headers['cache-control']=='no-store'
     assert anonymous.get('/api/me').status_code==401
     assert anonymous.post('/api/password-reset',json={**data,'password':'short'}).status_code==422
+    for password in ('NewPassword123', 'New Password 123'):
+        invalid=anonymous.post('/api/password-reset',json={**data,'password':password})
+        assert invalid.status_code==422
+        assert ok(anonymous.post(status,json={'token':data['token']}))=={'available':True}
     result=ok(anonymous.post('/api/password-reset',json=data));anonymous.headers['x-csrf-token']=result['csrf']
     assert g.get('/api/me').status_code==401
     assert not anonymous.get('/api/me').json()['two_factor'];assert anonymous.get('/api/me').json()['needs_enrollment']

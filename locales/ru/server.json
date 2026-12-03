@@ -414,6 +414,7 @@
   "incorrectFormatting": "Некорректное форматирование.",
   "invalidTableRow": "Некорректная строка таблицы.",
   "thePasswordMustContainBothUppercaseAndLowercase": "Пароль должен содержать строчные и заглавные буквы и цифры.",
+  "resetPasswordRequiresSpecialCharacter": "Добавьте в пароль хотя бы один спецсимвол.",
   "invalidPushSubscriptionAddress": "Некорректный адрес push-подписки.",
   "invalidPushSubscriptionKey": "Некорректный ключ push-подписки.",
   "thisAddressDoesNotBelongToASupported": "Этот адрес не принадлежит поддерживаемому push-сервису.",

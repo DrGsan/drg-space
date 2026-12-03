@@ -73,12 +73,30 @@ test('administrator copies instructions and a member resets a password from a mo
       messenger.waitForEvent('popup'),
       messenger.getByRole('link', {name: 'Открыть ссылку из сообщения'}).click(),
     ]);
-    await expect(recipient.getByText('От 12 до 256 символов.', {exact: false})).toBeVisible();
+    await expect(recipient.getByText('От 12 символов.', {exact: false})).toBeVisible();
     await expect(recipient.locator('details input[name=password_hint]')).toBeHidden();
-    await fillNewPassword(recipient, 'weak');
+    const newField = recipient.getByLabel('Новый пароль', {exact: true});
+    const repeatField = recipient.getByLabel('Повторите пароль', {exact: true});
+    const strength = recipient.locator('#reset-password-strength');
+    const match = recipient.locator('#reset-password-match');
+    await newField.fill('weak');
+    await expect(strength).toHaveText('Слабый пароль');
+    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(1);
+    await fillNewPassword(recipient, 'PresentButNoSymbol123');
+    await expect(strength).toHaveText('Выполнены не все требования');
+    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(4);
     await expect(recipient.locator('#reset-password-error')).toContainText(/строчн.*заглавн/i);
-    await fillNewPassword(recipient, newPassword, oldPassword);
-    await expect(recipient.locator('#reset-password-error')).toHaveText('Пароли не совпадают.');
+    await newField.fill(newPassword);
+    await repeatField.fill(oldPassword);
+    await expect(strength).toHaveText('Пароль соответствует требованиям');
+    await expect(recipient.locator('.reset-password-bars .filled')).toHaveCount(5);
+    await expect(match).toHaveText('Пароли не совпадают.');
+    await repeatField.fill(newPassword);
+    await expect(match).toHaveText('Пароли совпадают.');
+    await newField.fill(newPassword + '!');
+    await expect(match).toHaveText('Пароли не совпадают.');
+    await newField.fill(newPassword);
+    await expect(match).toHaveText('Пароли совпадают.');
     await recipient.screenshot({path: info.outputPath('recipient-mobile.png')});
     await fillNewPassword(recipient, newPassword);
     await expect(recipient.getByRole('heading', {name: 'Пароль изменён'})).toBeVisible();
@@ -114,7 +132,7 @@ test('desktop recovery handles a link replaced during entry and keeps administra
 
     const desktop = await context.newPage();
     await desktop.goto((await issueLink()).url);
-    await expect(desktop.getByText('От 12 до 256 символов.', {exact: false})).toBeVisible();
+    await expect(desktop.getByText('От 12 символов.', {exact: false})).toBeVisible();
     const replacement = await issueLink();
     await fillNewPassword(desktop, newPassword);
     await expect(desktop.getByRole('heading', {name: 'Ссылка больше не действует'})).toBeVisible();
