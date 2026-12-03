@@ -85,9 +85,12 @@
 .admin-account-pagination>div{display:flex;gap:6px}.admin-account-pagination button{padding:4px 10px;min-height:30px}
 .admin-account-empty{color:var(--muted)}
 .admin-account-details .modal{max-width:820px}
+.admin-account-details .admin-account-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.admin-account-details .admin-account-copy>small{color:var(--muted)}
 .admin-account-assistant{margin-top:16px}
 .admin-assistant-switch{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;padding:11px 14px;text-align:start;color:var(--text);background:var(--white);border:1px solid var(--line);border-radius:12px}
 .admin-assistant-switch[aria-checked="true"]{background:var(--blue-light)}
+.admin-assistant-switch:enabled:hover{border-color:color-mix(in srgb,var(--line),var(--blue) 35%)}
 .admin-assistant-copy{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
 .admin-assistant-copy strong{font-size:14px;font-weight:600}
 .admin-assistant-copy [data-assistant-status]{color:var(--muted);font-size:12px}
