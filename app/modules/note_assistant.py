@@ -19,7 +19,7 @@ from app.modules.note_assets import cover_focus
 from app.modules.notes import COVERS, PHOTO_COVERS, PageInput, validate_blocks
 from app.note_access import access_index
 from app.note_history import snapshot
-from app.site_roles import current_manager
+from app.site_roles import current_manager, managed_user
 from app.workspace_management import write
 
 CONFIG = 'note-assistant:config'
@@ -42,6 +42,10 @@ class Input(BaseModel):
 
 class Settings(Input):
     user_ids: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]]
+
+
+class AccountSettings(Input):
+    enabled: bool = Field(strict=True)
 
 
 class PageRef(Input):
@@ -604,6 +608,34 @@ def register(router, db, ready, admin, rate, now, fail, insert_page):
             for uid in previous.keys() - selected.keys():
                 c.execute('DELETE FROM app_settings WHERE key=?', (draft_key(uid),))
             return admin_settings(users, selected, s, role)
+
+    def assistant_account(c, uid, session):
+        managed_user(c, uid, session, now(), fail)
+        if pending(c, uid):
+            fail(404, message('accountNotFound'))
+        return grants(setting(c, CONFIG))
+
+    @router.get('/api/admin/users/{uid}/notes-assistant')
+    def account_status(uid: str, request: Request):
+        s = admin(request)
+        with db() as c:
+            selected = assistant_account(c, uid, s)
+            return {'configured': bool(api_key()), 'enabled': uid in selected}
+
+    @router.put('/api/admin/users/{uid}/notes-assistant')
+    def configure_account(uid: str, data: AccountSettings, request: Request):
+        s = admin(request)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            selected = assistant_account(c, uid, s)
+            if data.enabled != (uid in selected):
+                if data.enabled:
+                    selected[uid] = secrets.token_hex(16)
+                else:
+                    del selected[uid]
+                    c.execute('DELETE FROM app_settings WHERE key=?', (draft_key(uid),))
+                write(c, CONFIG, {'grants': selected})
+            return {'configured': bool(api_key()), 'enabled': uid in selected}
 
     @router.get('/api/notes-assistant')
     def status(request: Request):

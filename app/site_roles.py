@@ -17,6 +17,8 @@ def administrator_route(request):
     }:
         return True
     if method == 'DELETE' and re.fullmatch(r'/api/invites/[a-f0-9]{64}', path):return True
+    if method in {'GET', 'PUT'} and re.fullmatch(r'/api/admin/users/[a-f0-9]{32}/notes-assistant', path):
+        return True
     match = re.fullmatch(r'/api/admin/users/[a-f0-9]{32}/(profile|quota|password|password-reset|reset-2fa|avatar)', path)
     return bool(match and method == ('GET' if match[1]=='avatar' else 'POST' if match[1] in {'password-reset', 'reset-2fa'} else 'PUT'))
 

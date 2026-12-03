@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.4.8] — 2026-12-03 — Notes assistant access in account details
+
+- Administrators can turn the Notes assistant on or off from an account’s details. Existing access is preserved, and new accounts start with access off.
+
 ## [5.4.7] — 2026-12-03 — Confirm automatic deletion for new Drive files
 
 - Drive shows the scheduled Trash date before adding items to a shared folder with automatic deletion. Confirmed files and subfolders inherit that schedule.
