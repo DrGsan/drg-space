@@ -11,7 +11,8 @@ import {downloadFile} from './download.js';
 import {watchFileDeadlines} from './deadline-refresh.js';
 import {driveShell,driveStorage,driveRow,driveAccessUntil,driveSharingBadges,fileType,icon,driveBrand,driveMenu,closeDriveMenu} from './drive-ui.js';
 import {inboxController} from '../notifications/index.js';
-import {fromFileList,fromDirectory,uploadFolder} from './folder-upload.js';
+import {fromFileList,fromDirectory,folderPlacement,uploadFolder} from './folder-upload.js';
+import {confirmPlacement,placementChanged,placementHeaders,reviewInsertion} from './placement.js';
 import {$,esc,date,formBind,bytes} from '../../core/ui.js';
 import {mountVault,vaultController,moveIntoVault} from '../security/vault.js';
 export {bytes};
@@ -131,7 +132,23 @@ export async function mountFiles(host,ctx){
       };
       const move=async(items,target)=>{
         if(busy)return;
-        lock(true);try{const result=await ctx.api('/files/move','POST',{items:items.map(f=>({id:f.id,version:f.version})),parent_id:target});ctx.toast(result.retention_changes?.length?tText('files:shareMoveDelay'):tText("files:movedObjects", {value0:(result.moved)}));await load();}catch(error){showError(error);}finally{lock(false);}
+        const body={items:items.map(f=>({id:f.id,version:f.version})),parent_id:target};
+        lock(true);
+        try {
+          let result;
+          for (let attempt=0;attempt<2;attempt++) {
+            const plan=await ctx.api('/files/move-preview','POST',body);
+            if (!await confirmPlacement(plan.delete_dates,ctx)) return;
+            try {
+              result=await ctx.api('/files/move','POST',body,true,placementHeaders(plan.confirmation));
+              break;
+            } catch(error) {
+              if (attempt || !placementChanged(error)) throw error;
+            }
+          }
+          ctx.toast(tText('files:movedObjects',{value0:result.moved}));
+          await load();
+        }catch(error){showError(error);}finally{lock(false);}
       };
       const chooseMove=f=>{
         let destination=parent,browseSequence=0;
@@ -157,10 +174,21 @@ export async function mountFiles(host,ctx){
         if(data.quota.limit_bytes!==null&&f.size>data.quota.limit_bytes-data.quota.used_bytes){showError(Error(tText("files:notEnoughSpaceToCopyTheFile")));return;}
         lock(true);status(tText("files:creatingAFileCopy"));
         try{
-          const response=await fetch('/api/files/'+f.id+'/content',{cache:'no-store'});if(!response.ok)throw Error(tText("files:failedToReadTheFile"));
           const dot=f.name.lastIndexOf('.'),extension=dot>0&&f.name.length-dot<20?f.name.slice(dot):'',stem=extension?f.name.slice(0,dot):f.name;
           const suffix=(" "+tText("files:copy", {value0:(extension)})+""),name=stem.slice(0,255-suffix.length)+suffix;
-          await ctx.api('/files/upload?name='+encodeURIComponent(name)+(f.parent_id?'&parent_id='+encodeURIComponent(f.parent_id):''),'POST',await response.blob());ctx.toast(tText("files:copyCreated", {value0:(name)}));
+          const review=()=>reviewInsertion(ctx,f.parent_id,[{kind:'file',name}]);
+          let confirmations=await review();
+          if(!confirmations)return;
+          const response=await fetch('/api/files/'+f.id+'/content',{cache:'no-store'});if(!response.ok)throw Error(tText("files:failedToReadTheFile"));
+          const content=await response.blob();
+          const send=()=>ctx.api('/files/upload?name='+encodeURIComponent(name)+(f.parent_id?'&parent_id='+encodeURIComponent(f.parent_id):''),'POST',content,true,placementHeaders(confirmations[0]));
+          try{await send();}catch(error){
+            if(!placementChanged(error))throw error;
+            confirmations=await review();
+            if(!confirmations)return;
+            await send();
+          }
+          ctx.toast(tText("files:copyCreated", {value0:(name)}));
         }catch(error){showError(error);}finally{busy=false;if(heading.isConnected)await load();}
       };
       const properties=f=>ctx.modal(`<h2>${tHtml("files:properties")}</h2><dl class=drive-properties><dt>${tHtml("files:name")}</dt><dd>${esc(f.name)}</dd><dt>${tHtml("files:type")}</dt><dd>${esc(fileType(f))}</dd><dt>${tHtml("files:size")}</dt><dd>${f.kind==='folder'?'—':bytes(f.size)}</dd><dt>${tHtml("files:created")}</dt><dd>${date(f.created)}</dd><dt>${tHtml("files:modified")}</dt><dd>${date(f.updated)}</dd>${f.delete_at?`<dt>${tHtml('files:shareRetentionTitle')}</dt><dd>${tHtml('files:shareDeleteAt',{date:esc(date(f.delete_at))})}</dd>`:''}<dt>${tHtml("files:shared")}</dt><dd>${f.shared?tText("files:activeLink"):tText("files:noActiveLinks")}</dd></dl>`);
@@ -180,7 +208,12 @@ export async function mountFiles(host,ctx){
           const name=input.value.trim();if(!name){cancel();return;}if(!draft&&name===f.name){cancel();return;}
           saving=true;lock(true);
           try{
-            const result=draft?await ctx.api('/files/folders','POST',{name,parent_id:targetParent}):await ctx.api('/files/'+f.id,'PATCH',{name,version:f.version});
+            let result;
+            if(draft){
+              const confirmations=await reviewInsertion(ctx,targetParent,[{kind:'folder',name}]);
+              if(!confirmations){saving=false;cancel();lock(false);return;}
+              result=await ctx.api('/files/folders','POST',{name,parent_id:targetParent},true,placementHeaders(confirmations[0]));
+            }else result=await ctx.api('/files/'+f.id,'PATCH',{name,version:f.version});
             if(seq!==renderedSequence||!list.isConnected)return;
             const {quota,...item}=result;if(quota){data.quota=quota;$('.drive-storage',host).innerHTML=driveStorage(quota);}
             if(draft)data.items.push(item);else Object.assign(f,item);
@@ -297,27 +330,50 @@ export async function mountFiles(host,ctx){
       $('[data-new-folder]',host).onclick=async()=>{if(view!=='active'){await load({parent:null,view:'active'});if(location.view==='active'&&!loading)$('[data-new-folder]',host)?.click();return;}inlineName();};
       const uploadLabel=$('.file-upload-label',host);uploadLabel.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('[data-upload-files]',host).click();}};
       const runUpload=async(plans,target)=>{
-        if(busy)return;lock(true);let error;
+        if(busy)return;lock(true);let error,activeTransfer,cancelled=false;
         try{
           let total=0;
           for(const item of plans)for(const file of item.folder?item.folder.files.map(x=>x.file):[item.file]){if(file.size>data.max_file_bytes)throw Error(tText("files:fileIsTooLargeMaximum", {value0:(file.name), value1:(bytes(data.max_file_bytes))}));total+=file.size;}
           if(data.quota.limit_bytes!==null&&total>data.quota.limit_bytes-data.quota.used_bytes)throw Error(tText("files:notEnoughAccountSpaceForSelectedFiles"));
           const entries=plans.flatMap(item=>item.folder?(item.folder.files.length?item.folder.files.map(x=>({kind:'file',name:item.folder.name+'/'+x.path,size:x.file.size,mime:x.file.type})):[{kind:'folder',name:item.folder.name,size:0}]):[{kind:'file',name:item.file.name,size:item.file.size,mime:item.file.type}]);
           if(!entries.length)return;
+          const placements=plans.map(item=>item.folder?folderPlacement(item.folder):{kind:'file',name:item.file.name});
+          const confirmations=await reviewInsertion(ctx,target,placements);
+          if(!confirmations||!heading.isConnected)return;
           transfer?.el.remove();transfer=uploadPanel(entries,()=>heading.isConnected,()=>{transfer?.el.remove();transfer=null;$('.drive-panel',host)?.classList.remove('has-transfer');});
+          activeTransfer=transfer;
           panel.classList.add('has-transfer');panel.append(transfer.el);
-          for(const item of plans){
+          for(const [index,item] of plans.entries()){
             if(transfer.isStopped())break;
-            if(item.folder)await uploadFolder(item.folder,ctx,target,data,transfer);
-            else{transfer.start();await withUploadRateRetry(()=>uploadFile('/files/upload?name='+encodeURIComponent(item.file.name)+(target?'&parent_id='+encodeURIComponent(target):''),item.file,{},transfer.progress),transfer);transfer.complete();}
+            const refresh=async()=>{
+              const next=await reviewInsertion(ctx,target,placements.slice(index));
+              if(!next)throw new UploadStoppedError();
+              confirmations.splice(index,next.length,...next);
+              return confirmations[index];
+            };
+            if(item.folder)await uploadFolder(item.folder,ctx,target,data,transfer,confirmations[index],refresh);
+            else{
+              const send=()=>withUploadRateRetry(()=>uploadFile('/files/upload?name='+encodeURIComponent(item.file.name)+(target?'&parent_id='+encodeURIComponent(target):''),item.file,placementHeaders(confirmations[index]),transfer.progress),transfer);
+              transfer.start();
+              try{await send();}catch(error){
+                if(!placementChanged(error))throw error;
+                await refresh();
+                await send();
+              }
+              transfer.complete();
+            }
           }
-        }catch(e){if(!(e instanceof UploadStoppedError)){error=e;showError(e);}}finally{transfer?.finish(error);try{if(heading.isConnected&&seq===renderedSequence)await refreshItems();}catch(e){showError(e);}finally{lock(false);}}
+        }catch(e){if(e instanceof UploadStoppedError)cancelled=true;else{error=e;showError(e);}}finally{activeTransfer?.finish(error,cancelled);try{if(heading.isConnected&&seq===renderedSequence)await refreshItems();}catch(e){showError(e);}finally{lock(false);}}
       };
       const upload=async(captured,target)=>{if(busy)return;lock(true);try{status(tText("files:readingFilesAndFolders"));const plans=await readDrop(captured);lock(false);await runUpload(plans,target);}catch(error){showError(error);lock(false);}};
-      $('[data-upload-files]',host).onchange=e=>runUpload([...e.target.files].map(file=>({file})),targetParent);
+      $('[data-upload-files]',host).onchange=e=>{
+        const files=[...e.target.files];
+        e.target.value='';
+        return runUpload(files.map(file=>({file})),targetParent);
+      };
       const directory=$('[data-upload-directory]',host),folderButton=$('[data-upload-folder]',host);
       const startFolder=plan=>runUpload([{folder:plan}],targetParent);
-      directory.onchange=()=>{try{startFolder(fromFileList(directory.files));}catch(e){showError(e);directory.value='';}};
+      directory.onchange=()=>{try{startFolder(fromFileList(directory.files));}catch(e){showError(e);}finally{directory.value='';}};
       folderButton.onclick=async()=>{
         if(typeof window.showDirectoryPicker==='function'&&window.isSecureContext){
           folderButton.disabled=true;try{const handle=await window.showDirectoryPicker({mode:'read'});await startFolder(await fromDirectory(handle));}catch(e){if(e.name!=='AbortError')showError(e);}finally{folderButton.disabled=false;}

@@ -1,7 +1,8 @@
 import {tText} from "../../core/i18n.js";
 import {uploadFile} from './upload-panel.js';
-import {withUploadRateRetry} from './upload-retry.js';
+import {withUploadRateRetry,UploadStoppedError} from './upload-retry.js';
 import {bytes} from '../../core/ui.js';
+import {placementChanged,placementHeaders,reviewInsertion} from './placement.js';
 const MAX_FILES=10000,MAX_FOLDERS=2048,MAX_DEPTH=32;
 function segments(path){
  const parts=path.split('/').map(x=>x.trim());
@@ -39,18 +40,39 @@ export async function fromDirectory(handle){
  }
  await walk(handle,'',0);return planFolder(handle.name,entries,folders);
 }
-export async function uploadFolder(plan,ctx,parent,data,transfer){
+export function folderPlacement(plan){
+ return {kind:'folder-import',name:plan.name,folders:plan.folders,files:plan.files.map(({name,parent})=>({name,parent}))};
+}
+export async function uploadFolder(plan,ctx,parent,data,transfer,confirmation,refresh){
  for(const item of plan.files)if(item.file.size>data.max_file_bytes)throw Error(tText("files:fileIsTooLargeMaximum", {value0:(item.path), value1:(bytes(data.max_file_bytes))}));
- const result=await withUploadRateRetry(()=>ctx.api('/files/folder-import','POST',{name:plan.name,parent_id:parent,folders:plan.folders}),transfer);
+ const {name,folders,files}=folderPlacement(plan);
+ const create=()=>withUploadRateRetry(()=>ctx.api('/files/folder-import','POST',{name,parent_id:parent,folders,files},true,placementHeaders(confirmation)),transfer);
+ let result;
+ try{result=await create();}catch(error){
+  if(!placementChanged(error))throw error;
+  confirmation=await refresh();
+  result=await create();
+ }
  let grant=result,deadline=performance.now()+Math.max(0,result.upload_ttl-30)*1000;
  const renew=async()=>{grant=await withUploadRateRetry(()=>ctx.api('/files/folder-import/'+result.root.id+'/renew','POST'),transfer);deadline=performance.now()+Math.max(0,grant.upload_ttl-30)*1000;};
+ const refreshFiles=async index=>{
+  const entries=plan.files.slice(index).map(item=>({kind:'file',name:item.name,parent_id:result.folders[item.parent]}));
+  const proofs=await reviewInsertion(ctx,null,entries);
+  if(transfer.isStopped()||!proofs)throw new UploadStoppedError();
+  result.file_confirmations.splice(index,proofs.length,...proofs);
+ };
  if(!plan.files.length){transfer.start();transfer.complete();}
- for(const item of plan.files){
+ for(const [index,item] of plan.files.entries()){
   if(transfer.isStopped())break;
   transfer.start();
   if(performance.now()>=deadline)await renew();
-  const send=()=>withUploadRateRetry(()=>uploadFile('/files/upload?name='+encodeURIComponent(item.name)+'&parent_id='+result.folders[item.parent],item.file,{'X-Folder-Upload-Token':grant.upload_token},transfer.progress),transfer);
-  try{await send();}catch(error){if(error.status!==401)throw error;await renew();await send();}
+  const send=()=>withUploadRateRetry(()=>uploadFile('/files/upload?name='+encodeURIComponent(item.name)+'&parent_id='+result.folders[item.parent],item.file,{'X-Folder-Upload-Token':grant.upload_token,...placementHeaders(result.file_confirmations[index])},transfer.progress),transfer);
+  try{await send();}catch(error){
+   if(placementChanged(error))await refreshFiles(index);
+   else if(error.status===401)await renew();
+   else throw error;
+   await send();
+  }
   transfer.complete();
  }
  return result.root;

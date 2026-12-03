@@ -1,4 +1,6 @@
 {
+  "release5_4_7_rc_1Title": "Confirm automatic deletion for new Drive files",
+  "release5_4_7_rc_1Change1": "Drive shows the scheduled Trash date before adding items to a shared folder with automatic deletion. Confirmed files and subfolders inherit that schedule.",
   "release5_4_6Title": "Clear storage quota controls",
   "release5_4_6Change1": "Administrators can enter a storage quota or leave the field empty for unlimited storage. The saved limit is shown in the account list.",
   "release5_4_5Title": "Clearer password reset links",
