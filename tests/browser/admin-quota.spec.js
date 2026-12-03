@@ -47,7 +47,7 @@ test('admin can enter a quota and clear it for unlimited storage', async ({page}
   await expect(amount).toHaveValue('');
   await expect(status).toHaveText('Без ограничения места');
 
-  for (const limit of [10, 0]) {
+  for (const limit of [10, 1, 0]) {
     await amount.fill(String(limit));
     await expect(status).toHaveText('Оставьте поле пустым для безлимита.');
     await submit.click();
