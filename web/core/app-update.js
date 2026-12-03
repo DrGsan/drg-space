@@ -8,9 +8,10 @@ export async function showAppUpdate(host,me,api){
   let cached=checks.get(me);
   if(!cached||cached.until<Date.now()){cached={until:Date.now()+60000,result:api('/app-update')};checks.set(me,cached);}
   const result=await cached.result;
-  if(!host.isConnected||!result.available||typeof result.version!=='string'||!/^\d+\.\d+\.\d+$/.test(result.version)||
-   !['https://github.com/DrGsan/drg-space/releases/tag/v'+result.version,'https://github.com/DrGsan/drg-space/releases/tag/'+result.version].includes(result.url))return;
+  if(!host.isConnected||!result.available||typeof result.version!=='string'||!/^v?\d+\.\d+\.\d+$/.test(result.version))return;
+  const version=result.version.replace(/^v/,'');
+  if(!['https://github.com/DrGsan/drg-space/releases/tag/v'+version,'https://github.com/DrGsan/drg-space/releases/tag/'+version].includes(result.url))return;
   const link=document.createElement('a');link.href=result.url;link.target='_blank';link.rel='noopener noreferrer';
-  link.textContent=tText('app:updateAvailable',{version:result.version});host.replaceChildren(link);host.hidden=false;
+  link.textContent=tText('app:updateAvailable',{version:'v'+version});host.replaceChildren(link);host.hidden=false;
  }catch{/* Unavailable metadata leaves the installed version readable. */}
 }

@@ -1,7 +1,9 @@
 {
   "notesAssistant": "ИИ-помощник заметок",
-  "notesAssistantDescription": "Доступ к OpenAI для одного локального аккаунта",
-  "notesAssistantAccount": "Аккаунт с доступом",
+  "notesAssistantDescription": "Доступ к OpenAI для выбранных локальных аккаунтов",
+  "notesAssistantAccount": "Аккаунты с доступом",
+  "notesAssistantSelectAll": "Выбрать все",
+  "notesAssistantClear": "Снять выбор",
   "notesAssistantOff": "Отключено",
   "notesAssistantOn": "Включено",
   "notesAssistantKeySet": "Ключ OpenAI настроен на сервере.",

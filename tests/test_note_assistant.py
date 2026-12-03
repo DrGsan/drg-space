@@ -34,7 +34,7 @@ def suggest(client, **kwargs):
 
 
 def configure(client, uid):
-    response = client.put(ADMIN, json={'user_id': uid})
+    response = client.put(ADMIN, json={'user_ids': [] if uid is None else [uid]})
     assert response.status_code == 200, response.text
 
 
@@ -233,6 +233,68 @@ def test_scopes_and_disabling(active, monkeypatch):
     configure(active, None)
     assert guest.get(ROOT).json() == {'enabled': False}
     assert active.get('/api/notes/' + public['id']).status_code == 200
+
+
+def test_legacy_grant_and_multi_account_selection_with_isolated_drafts(monkeypatch):
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-key-for-local-tests')
+    site_owner, _, _ = owner()
+    members = [member(site_owner, f'fixture{i}')[0] for i in range(3)]
+    accounts = [site_owner, *members]
+    ids = [account_id(client) for client in accounts]
+    with main.db() as c:
+        ai.write(c, ai.CONFIG, {'user_id': ids[0], 'generation': 'legacy'})
+    assert site_owner.get(ADMIN).json()['user_ids'] == ids[:1]
+    assert site_owner.get(ROOT).json()['enabled']
+
+    def select(requested):
+        response = site_owner.put(ADMIN, json={'user_ids': requested})
+        assert response.status_code == 200, response.text
+        assert set(response.json()['user_ids']) == set(requested)
+        assert set(site_owner.get(ADMIN).json()['user_ids']) == set(requested)
+        for client, uid in zip(accounts, ids):
+            expected = uid in requested
+            assert client.get(ROOT).json()['enabled'] == expected
+            assert client.get('/api/me').json()['notes_assistant_enabled'] == expected
+
+    for selected in (ids[:3], [], ids[:1], ids[:3], ids):
+        select(selected)
+    newcomer, _ = member(site_owner, 'new-after-select-all')
+    assert newcomer.get(ROOT).json() == {'enabled': False}
+    assert newcomer.put(ADMIN, json={'user_ids': []}).status_code == 403
+    assert site_owner.put(ADMIN, json={'user_ids': ['a' * 32]}).status_code == 404
+
+    first, second = members[:2]
+    private = second.get('/api/notes/' + note(second)).json()
+    assert first.post(ROOT + '/context', json={'source': ref(private)}).status_code == 404
+    monkeypatch.setattr(ai, 'proposal', lambda *args, **kw: reply('create', title='Personal draft', append='Text'))
+    first_draft = suggest(first)['draft']
+    second_draft = suggest(second)['draft']
+    assert first.post(ROOT + '/apply', json={'draft': second_draft}).status_code == 409
+    assert first.post(ROOT + '/apply', json={'draft': first_draft}).status_code == 200
+    select(ids[:3])
+    assert second.post(ROOT + '/apply', json={'draft': second_draft}).status_code == 200
+    revoked = suggest(second)['draft']
+    select(ids[:2])
+    assert second.post(ROOT + '/apply', json={'draft': revoked}).status_code == 403
+    select(ids)
+    assert second.post(ROOT + '/apply', json={'draft': revoked}).status_code == 409
+    monkeypatch.delenv('OPENAI_API_KEY')
+    assert second.get(ROOT).json() == {'enabled': False}
+    assert second.post(ROOT + '/propose', json={'prompt': 'test'}).status_code == 403
+
+
+def test_delegated_administrator_can_manage_members_without_removing_owner_access(active):
+    from tests.test_site_roles import administrator
+
+    delegated, _ = administrator(active, 'assistant-admin')
+    regular, _ = member(active, 'assistant-member')
+    uid, owner_id = account_id(regular), account_id(active)
+    assert [row['id'] for row in delegated.get(ADMIN).json()['users']] == [uid]
+    assert delegated.put(ADMIN, json={'user_ids': [owner_id]}).status_code == 403
+    assert delegated.put(ADMIN, json={'user_ids': [uid]}).status_code == 200
+    assert set(active.get(ADMIN).json()['user_ids']) == {owner_id, uid}
+    assert delegated.put(ADMIN, json={'user_ids': []}).status_code == 200
+    assert active.get(ADMIN).json()['user_ids'] == [owner_id]
 
 
 def test_notion_read_only_and_provider_failure_do_not_save(active, monkeypatch):

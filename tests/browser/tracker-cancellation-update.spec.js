@@ -17,7 +17,8 @@ test('cancellation, independent children, projections and privileged update hint
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setViewportSize({width:1440,height:1000});
  await page.route('**/api/widgets/**/rss',r=>r.fulfill({json:{items:[],errors:[]}}));
- await page.route('**/api/app-update',r=>r.fulfill({json:{available:true,version:'9.0.0',url:'https://github.com/DrGsan/drg-space/releases/tag/v9.0.0'}}));
+ let updateVersion='9.0.0';
+ await page.route('**/api/app-update',r=>r.fulfill({json:{available:true,version:updateVersion,url:'https://github.com/DrGsan/drg-space/releases/tag/v9.0.0'}}));
  let csrf='';const origin='http://127.0.0.1:8001',password='Review-password-123';
  async function api(path,method='GET',data){
   const r=await page.request.fetch(origin+'/api'+path,{method,headers:{Origin:origin,'X-CSRF-Token':csrf},data});
@@ -74,7 +75,7 @@ test('cancellation, independent children, projections and privileged update hint
  const aboutRow=page.locator('[data-preference-key=about]');if(await aboutRow.getAttribute('open')===null)await aboutRow.locator(':scope > summary').click();
  await page.locator('[data-app-version]').scrollIntoViewIfNeeded();await expect(page.locator('[data-app-version]')).toBeVisible();
  if(!before){
-  await expect(page.locator('[data-app-update]')).toContainText('Доступно обновление 9.0.0');
+  await expect(page.locator('[data-app-update] a')).toHaveText('Доступно обновление v9.0.0');
   await expect(page.locator('[data-app-update] a')).toHaveAttribute('href','https://github.com/DrGsan/drg-space/releases/tag/v9.0.0');
   const version=await page.locator('[data-app-version]').boundingBox(),update=await page.locator('[data-app-update]').boundingBox();
   expect(update.y).toBeGreaterThanOrEqual(version.y+version.height);
@@ -84,11 +85,14 @@ test('cancellation, independent children, projections and privileged update hint
   await page.setViewportSize({width:1440,height:1000});
   const sidebarVersion=await page.locator('[data-sidebar-version]').boundingBox(),sidebarUpdate=await page.locator('[data-sidebar-update]').boundingBox();
   expect(sidebarUpdate.y).toBeGreaterThanOrEqual(sidebarVersion.y+sidebarVersion.height);
+  await expect(page.locator('[data-sidebar-update] a')).toHaveText('Доступно обновление v9.0.0');
   await page.screenshot({path:'artifacts/task-cancellation-update/after-about.png'});
   await api('/language','PUT',{language:'en'});
+  updateVersion='v9.0.0';
   await page.reload();await appSection(page,'Settings');
   const about=page.locator('[data-preference-key=about]');if(await about.getAttribute('open')===null)await about.locator(':scope > summary').click();
-  await expect(page.locator('[data-app-update]')).toContainText('Update 9.0.0 available');
+  await expect(page.locator('[data-app-update] a')).toHaveText('Update v9.0.0 available');
+  await expect(page.locator('[data-app-update] a')).toHaveAttribute('href','https://github.com/DrGsan/drg-space/releases/tag/v9.0.0');
   await api('/appearance','PUT',{mode:'dark'});await page.reload();await appSection(page,'Settings');
   await page.locator('[data-app-version]').scrollIntoViewIfNeeded();await expect(page.locator('[data-app-update]')).toBeVisible();
   await page.screenshot({path:'artifacts/task-cancellation-update/after-about-dark-en.png'});
@@ -97,4 +101,49 @@ test('cancellation, independent children, projections and privileged update hint
   await expect(page.locator('[data-app-update]')).toBeHidden();
  }
  expect(errors).toEqual([]);
+});
+
+test('notes assistant selection persists without enrolling future accounts', async ({page}) => {
+ const origin = 'http://127.0.0.1:8001', password = 'Review-password-123';
+ let csrf = '';
+ async function api(path, method = 'GET', data) {
+  const response = await page.request.fetch(origin + '/api' + path, {method, data, headers: {Origin: origin, 'X-CSRF-Token': csrf}});
+  expect(response.ok(), await response.text()).toBe(true);
+  return response.json();
+ }
+ csrf = (await api('/setup', 'POST', {login: 'reviewowner', password, token: 'browser-test-setup-key'})).csrf;
+ const {secret} = await api('/2fa/enroll', 'POST', {password});
+ await api('/2fa/confirm', 'POST', {code: totp(secret)});
+ csrf = (await api('/2fa/activate', 'POST', {saved_recovery_codes: true})).csrf;
+ await api('/admin/access/unlock', 'POST', {password});
+ const logins = ['sample-one', 'sample-two', 'sample-three'];
+ for (const login of logins) await api('/admin/users', 'POST', {login, password});
+ await page.goto('/');
+ async function openAssistant() {
+  await appSection(page, 'Управление');
+  const section = page.locator('[data-preference-key=notes-assistant]');
+  if (await section.getAttribute('open') === null) await section.locator(':scope > summary').click();
+  await expect(section.getByRole('group', {name: 'Аккаунты с доступом'})).toBeVisible();
+  return section;
+ }
+ const section = await openAssistant();
+ const save = async count => {
+  await section.getByRole('button', {name: 'Сохранить', exact: true}).click();
+  await expect.poll(async () => (await api('/admin/notes-assistant')).user_ids.length).toBe(count);
+  await expect(section.locator('input:checked')).toHaveCount(count);
+ };
+ await section.getByRole('button', {name: 'Снять выбор'}).click();
+ await save(0);
+ for (const login of logins) await section.getByRole('checkbox', {name: login}).check();
+ await save(3);
+ await page.reload();
+ await openAssistant();
+ await expect(section.locator('input:checked')).toHaveCount(3);
+ await section.getByRole('button', {name: 'Выбрать все'}).click();
+ await save(4);
+ await api('/admin/users', 'POST', {login: 'sample-new', password});
+ await page.reload();
+ await openAssistant();
+ await expect(section.getByRole('checkbox', {name: 'sample-new'})).not.toBeChecked();
+ await expect(section.locator('input:checked')).toHaveCount(4);
 });

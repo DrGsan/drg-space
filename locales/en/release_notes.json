@@ -1,4 +1,7 @@
 {
+  "release5_4_4_rc_1Title": "Notes assistant access and update notices",
+  "release5_4_4_rc_1Change1": "Choose which local accounts can use the notes assistant, and manage the selected accounts together.",
+  "release5_4_4_rc_1Change2": "Update notices display the release number with a single v prefix.",
   "release5_4_3Title": "Read-only Notion sync",
   "release5_4_3Change1": "Notion sync is now read-only. Linked notes still receive updates from Notion and can be copied into an editable note in Space.",
   "release5_4_3Change2": "Recovery restores the Notion version and can preserve the current local version as an independent note.",

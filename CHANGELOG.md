@@ -2,6 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.4.4-rc.1] — 2026-12-03 — Notes assistant access and update notices
+
+- Choose which local accounts can use the notes assistant, and manage the selected accounts together.
+- Update notices display the release number with a single v prefix.
+
 ## [5.4.3] — 2026-12-03 — Read-only Notion sync
 
 - Notion sync is now read-only. Linked notes still receive updates from Notion and can be copied into an editable note in Space.
