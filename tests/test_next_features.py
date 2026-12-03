@@ -71,6 +71,70 @@ def test_reset_link_single_use_clears_2fa_sessions_and_requires_password_rules(m
     monkeypatch.setattr(m,'now',lambda:expiring['expires'])
     assert ok(client().post(status,json={'token':expiring['url'].split('/')[-1]}))=={'available':False}
 
+def test_short_password_is_saved_with_2fa_and_allows_switching_back():
+    admin,_,_=owner()
+    guest=skip_member(admin)
+    old='Friend-password-123'
+    short='кедр-сова'
+    change='/api/security/password'
+    assert guest.put(change,json={'password':old,'new_password':short}).status_code==422
+    assert guest.put(change,json={'password':old,'new_password':'qwerty123','require_2fa':True}).status_code==422
+    started=ok(guest.put(change,json={'password':old,'new_password':short,'require_2fa':True}))
+    assert not guest.get('/api/me').json()['two_factor']
+    assert ok(client().post('/api/login',json={'login':'guest','password':old}))['needs_2fa'] is False
+    assert client().post('/api/login',json={'login':'guest','password':short}).status_code==401
+    assert guest.post('/api/2fa/activate',json={'saved_recovery_codes':True}).status_code==400
+    confirmed=ok(guest.post('/api/2fa/confirm',json={'code':pyotp.TOTP(started['enrollment']['secret']).at(m.now())}))
+    result=ok(guest.post('/api/2fa/activate',json={'saved_recovery_codes':True}))
+    guest.headers['x-csrf-token']=result['csrf']
+    assert result['password_changed'] and ok(guest.get('/api/me'))['password_requires_2fa']
+    fresh=client()
+    login=ok(fresh.post('/api/login',json={'login':'guest','password':short}))
+    fresh.headers['x-csrf-token']=login['csrf']
+    assert login['needs_2fa'] and fresh.get('/api/notes').status_code==401
+    codes=confirmed['recovery_codes']
+    assert guest.post('/api/security/2fa/disable',json={'password':short,'code':codes[0]}).status_code==409
+    uid=ok(guest.get('/api/me'))['id']
+    assert admin.post('/api/admin/users/'+uid+'/reset-2fa',json={}).status_code==409
+    regular='Regular-password-789'
+    changed=ok(guest.put(change,json={'password':short,'new_password':regular,'code':codes[0]}))
+    guest.headers['x-csrf-token']=changed['csrf']
+    ok(guest.post('/api/security/2fa/disable',json={'password':regular,'code':codes[1]}))
+    assert not ok(client().post('/api/login',json={'login':'guest','password':regular}))['needs_2fa']
+
+def test_short_password_reset_requires_2fa_and_rechecks_the_one_use_link():
+    admin,_,_=owner()
+    guest=skip_member(admin)
+    uid=ok(guest.get('/api/me'))['id']
+    endpoint='/api/password-reset'
+    short='кедр-сова'
+    def ticket():
+        return ok(admin.post('/api/admin/users/'+uid+'/password-reset',json={}))['url'].split('/')[-1]
+    def start(token):
+        recovery=client()
+        staged=ok(recovery.post(endpoint,json={'token':token,'password':short,'require_2fa':True}))
+        recovery.headers['x-csrf-token']=staged['csrf']
+        assert recovery.post('/api/2fa/skip').status_code==403
+        assert recovery.get('/api/notes').status_code==403
+        codes=ok(recovery.post('/api/2fa/confirm',json={'code':pyotp.TOTP(staged['enrollment']['secret']).at(m.now())}))
+        return recovery,codes['recovery_codes']
+
+    original=ticket()
+    stale,_=start(original)
+    replacement=ticket()
+    assert stale.post('/api/2fa/activate',json={'saved_recovery_codes':True}).status_code==403
+    valid,codes=start(replacement)
+    ok(valid.post('/api/2fa/activate',json={'saved_recovery_codes':True}))
+    assert not ok(client().post(endpoint+'/status',json={'token':replacement}))['available']
+    assert ok(client().post('/api/login',json={'login':'guest','password':short}))['needs_2fa']
+
+    with_factor=client()
+    ordinary={'token':ticket(),'password':'Ordinary-password-123'}
+    assert ok(with_factor.post(endpoint,json=ordinary))=={'factor_required':True}
+    assert with_factor.post(endpoint,json={**ordinary,'code':'00000000'}).status_code==403
+    assert ok(with_factor.post(endpoint,json={**ordinary,'code':codes[0]}))['needs_enrollment'] is False
+    assert ok(with_factor.get('/api/me'))['two_factor']
+
 def test_hint_requires_three_failures_cookie_and_matching_ip_and_not_in_me():
     c,_,_=owner();g=skip_member(c,hint='Памятная дата без самого пароля')
     assert 'password_hint' not in json.dumps(g.get('/api/me').json())

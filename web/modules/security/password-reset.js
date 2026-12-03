@@ -1,4 +1,4 @@
-import {tHtml} from '../../core/i18n.js';
+import {tHtml,tText} from '../../core/i18n.js';
 import {$,esc} from '../../core/ui.js';
 import {bindNewPasswordForm,newPasswordFields} from './password-feedback.js';
 
@@ -35,11 +35,23 @@ export async function mountPasswordReset(root, token, {api, brand, complete}) {
         <summary>${tHtml('app:hintOptional')}</summary>
         <label>${tHtml('app:passwordHintOptional')}<input name="password_hint" maxlength="200" autocomplete="off" placeholder="${tHtml('app:doNotEnterThePasswordItself')}"></label>
       </details>
+      <div data-reset-code hidden><label>${tHtml('security:label2faOrRecoveryCode')}<input name="code" autocomplete="one-time-code" maxlength="100"></label></div>
       <button class="primary" type="submit">${tHtml('app:saveNewPassword')}</button>
     </form>`);
-  bindNewPasswordForm($('[data-reset-password]', root), 'password', async (fields, password) => {
+  const codeBox = $('[data-reset-code]', root);
+  const code = $('input',codeBox);
+  $('[data-reset-password] [name=password]',root).addEventListener('input',()=>{
+    code.value='';
+    codeBox.hidden=true;
+  });
+  bindNewPasswordForm($('[data-reset-password]', root), 'password', async (fields, password, require_2fa) => {
+    if (!codeBox.hidden && !code.value.trim()) {
+      code.focus();
+      throw new Error(tText('app:resetPasswordEnter2Fa'));
+    }
+    let result;
     try {
-      await api('/password-reset', 'POST', {token, password, password_hint: fields.get('password_hint')});
+      result = await api('/password-reset', 'POST', {token, password, require_2fa, code:fields.get('code'), password_hint: fields.get('password_hint')});
     } catch (error) {
       if (error.data?.code === 'linkUsedOrExpired') {
         unavailable();
@@ -47,6 +59,11 @@ export async function mountPasswordReset(root, token, {api, brand, complete}) {
       }
       throw error;
     }
-    await complete();
+    if (result.factor_required) {
+      codeBox.hidden = false;
+      code.focus();
+      return;
+    }
+    await complete(result);
   });
 }

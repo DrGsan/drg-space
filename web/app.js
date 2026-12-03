@@ -279,30 +279,34 @@ function renderAuthScreen(mode = "login", message = "", existingInvite = false) 
     }catch(error){motion('error');throw error;}finally{authBusy=false;}
   });
 }
-function enrollment(passwordChanged = false) {
+function enrollment(passwordChanged = false, initial = null) {
   root.querySelector('#auth-form')?.dispatchEvent(new Event('drg-auth-close'));
-  const canSkip = !['owner', 'admin'].includes(state.me.role);
+  const resumeReset = state.me.reset_enrollment && !initial;
+  const canSkip = !initial && !resumeReset && !state.me.password_requires_2fa && !['owner', 'admin'].includes(state.me.role);
   const heading = passwordChanged ? 'app:resetPasswordDone' : 'app:setUp2Fa';
   const instructions = passwordChanged
     ? (canSkip ? 'app:resetPasswordMemberNext' : 'app:resetPasswordAdminNext')
-    : 'app:scanTheQrCodeOrEnterTheKey';
+    : resumeReset ? 'app:resetPasswordResume2Fa'
+    : initial ? 'app:newPasswordAfter2Fa' : 'app:scanTheQrCodeOrEnterTheKey';
   root.innerHTML=`<main class="enroll"><a class="brand" href="/">${brand()}</a><div class="auth-card"><span class="tag">${tHtml("app:accountSecurity")}</span><h2>${tHtml(heading)}</h2><p class="muted">${tHtml(instructions)}</p><div id="enroll-flow"></div>${canSkip?`<button class="secondary" id="skip-enrollment">${tHtml("app:setUpLater")}</button>`:''}<button class="text-link" id="logout">${tHtml("app:signOut")}</button></div></main>`;
   $('#logout').onclick=logout;
   mountPublicLanguage(root.querySelector('.auth-header'));
-  const finish=async result=>{
-    state.me=await api("/me");
-    try{
-      if(location.pathname.startsWith("/f/"))return await fileSharedScreen();
-      if(location.pathname.startsWith("/share/"))return await sharedScreen();
-      if(location.pathname.startsWith("/invite/"))return await workspaceInvitation();
-      history.replaceState({},"","/");state.view=mobileApp()?"chat":"home";
-      state.selected=null;restoredWorkspaceFor=state.me.id;await loadWorkspace();
-    }finally{
-      if(result?.invitation_friendship?.status==='unavailable')toast(result.invitation_friendship.message);
-    }
-  };
-  $('#skip-enrollment')?.addEventListener('click',async()=>{try{await finish(await api('/2fa/skip','POST'));}catch(error){toast(error.message);}});
-  mountEnrollment($("#enroll-flow"),context(),finish,tText("app:openWorkspace"));
+  if (resumeReset) return;
+  $('#skip-enrollment')?.addEventListener('click',async()=>{try{await finishEnrollment(await api('/2fa/skip','POST'));}catch(error){toast(error.message);}});
+  const finish = initial ? () => passwordResetSaved() : finishEnrollment;
+  mountEnrollment($("#enroll-flow"),context(),finish,tText(initial ? "app:saveNewPassword" : "app:openWorkspace"),initial);
+}
+async function finishEnrollment(result) {
+  state.me=await api("/me");
+  try{
+    if(location.pathname.startsWith("/f/"))return await fileSharedScreen();
+    if(location.pathname.startsWith("/share/"))return await sharedScreen();
+    if(location.pathname.startsWith("/invite/"))return await workspaceInvitation();
+    history.replaceState({},"","/");state.view=mobileApp()?"chat":"home";
+    state.selected=null;restoredWorkspaceFor=state.me.id;await loadWorkspace();
+  }finally{
+    if(result?.invitation_friendship?.status==='unavailable')toast(result.invitation_friendship.message);
+  }
 }
 async function logout() {
   try {
@@ -815,22 +819,37 @@ async function expenseSharedScreen(){
   const token=location.pathname.split('/')[2],languageBar=document.querySelector('.public-language-bar');clearTimeout(expiryTimer);
   try{const e=await api('/shared-expenses/'+token);expiryTimer=setTimeout(()=>expenseSharedScreen(),Math.max(1000,Math.min(e.share_expires*1000-Date.now(),2147483647)));root.innerHTML=`<main class="expense-public"><header class="expense-public-header"><a class="brand" href="/">${brand()}</a><div data-expense-language></div></header><section class="panel"><h1>${esc(e.title)}</h1><p class="hint">${tHtml("app:linkIsAvailableUntil", {value0:(date(e.share_expires))})}</p>${expenseReport(e,false,token)}</section></main>`;if(languageBar)$('[data-expense-language]',root).append(languageBar);bindExpensePhotos(root,e,{token});}catch(e){root.innerHTML=`<main class="enroll"><section class="auth-card"><h2>${tHtml("app:billDetailsAreUnavailable")}</h2><p>${esc(e.message)}</p><a href="/">${tHtml("app:goToHome")}</a></section></main>`;if(languageBar)document.body.prepend(languageBar);}
 }
-async function passwordResetComplete() {
+function passwordResetSaved() {
   history.replaceState({}, '', '/');
+  root.innerHTML=`<main class="enroll"><a class="brand" href="/">${brand()}</a><section class="auth-card">
+    <h2>${tHtml('app:resetPasswordDone')}</h2>
+    <button class="primary" data-reset-open>${tHtml('app:openWorkspace')}</button>
+  </section></main>`;
+  mountPublicLanguage(root.querySelector('.auth-header'));
+  $('[data-reset-open]',root).onclick=async event=>{
+    event.target.disabled=true;
+    try { await finishEnrollment(); }
+    catch(error) { toast(error.message);event.target.disabled=false; }
+  };
+}
+async function passwordResetComplete(result) {
+  if (!result.enrollment) history.replaceState({}, '', '/');
   // Keep the language of the recovery page through the confirmation step.
   acceptAccountLanguage = false;
   try {
     state.me = await api('/me', 'GET', undefined, true, {}, {timeoutMs: 15000});
-    enrollment(true);
+    if (result.enrollment) enrollment(false,result.enrollment);
+    else if (result.needs_enrollment) enrollment(true);
+    else passwordResetSaved();
   } catch (error) {
     root.innerHTML = `<main class="enroll"><a class="brand" href="/">${brand()}</a><section class="auth-card">
-      <h2>${tHtml('app:resetPasswordDone')}</h2><p class="error" role="alert">${esc(error.message)}</p>
+      <h2>${tHtml(result.enrollment ? 'app:setUp2Fa' : 'app:resetPasswordDone')}</h2><p class="error" role="alert">${esc(error.message)}</p>
       <button class="primary" data-reset-continue>${tHtml('app:retry')}</button>
       <a class="text-link" href="/">${tHtml('app:signIn')}</a>
     </section></main>`;
     $('[data-reset-continue]', root).onclick = event => {
       event.currentTarget.disabled = true;
-      return passwordResetComplete();
+      return passwordResetComplete(result);
     };
   }
 }

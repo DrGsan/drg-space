@@ -34,6 +34,7 @@
   "passwordLoginIsVerifiedWithAnAuthenticatorCode": "Password sign-in is verified with an authenticator code or a one-time recovery code.",
   "loginIsCurrentlyProtectedByPasswordConnectAn": "Sign-in is currently protected by password. Connect an authenticator for additional protection.",
   "disabledTitle2FaIsMandatoryForTheWebsite": "disabled title=\"2FA is mandatory for the website administrator\"",
+  "passwordRequires2FaBeforeDisabling": "To turn off 2FA, first change to a standard password.",
   "disable2Fa": "Disable 2FA",
   "portalSecurity": "Portal security",
   "loginLogsIncidentsAndLockoutsAreAvailableIn": "Sign-in logs, incidents, and lockouts are available in the secure admin section.",

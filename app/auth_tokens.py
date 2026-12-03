@@ -126,7 +126,8 @@ class AuthTokens:
             # auto-lock). A second connection would wait on our own PostgreSQL
             # advisory lock. Flush only after the handler releases its writer.
             request._session_activity = {'token': row['token'], 'user_id': row['user_id']}
-        return dict(row) | {'verified': stage != 'pending', 'access_expires': data['exp'], 'account_deletion':deletion}
+        return dict(row) | {'verified': stage != 'pending', 'access_expires': data['exp'], 'account_deletion':deletion,
+                            'reset_enrollment': data.get('reset_enrollment') is True}
 
     def flush_activity(self, request):
         session = getattr(request, '_session_activity', None)
@@ -166,8 +167,9 @@ class AuthTokens:
             with self._activity_lock: self._activity.pop(token, None)
             raise
 
-    def cookies(self, response, sid, uid, stage, csrf, expires, refresh=None):
-        access = self.encode('access', uid, min(expires, self.now() + (ACCESS_SECONDS if stage == 'full' else CHALLENGE_SECONDS)), sid=sid, stage=stage)
+    def cookies(self, response, sid, uid, stage, csrf, expires, refresh=None, *, reset_enrollment=False):
+        extra = {'reset_enrollment': True} if reset_enrollment else {}
+        access = self.encode('access', uid, min(expires, self.now() + (ACCESS_SECONDS if stage == 'full' else CHALLENGE_SECONDS)), sid=sid, stage=stage, **extra)
         age = max(0, expires - self.now())
         # Keep expired access in the browser until the current inactivity deadline;
         # its signature/exp are checked on every request, then refresh is used.
@@ -188,7 +190,7 @@ class AuthTokens:
         if self.now()-s["created"]<TRUST_SECONDS and c.execute("SELECT 1 FROM sessions WHERE user_id=? AND token!=? AND created<? AND expires>?",(s["user_id"],s["token"],s["created"],self.now())).fetchone():
             self.fail(403,localized_message('thisSessionIsTooNewToRevokeOlder'))
 
-    def issue(self, response, uid, verified, connection=None,created=None,request=None):
+    def issue(self, response, uid, verified, connection=None,created=None,request=None, *, reset_enrollment=False):
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
         with (self.db() if connection is None else nullcontext(connection)) as c:
             if connection is None:
@@ -199,8 +201,11 @@ class AuthTokens:
                     self.fail(503, localized_message('newLoginsAreTemporarilySuspendedByTheAdministrator'),
                               headers={'Retry-After':'60','X-Service-Mode':state['mode']})
             user = c.execute('SELECT role,totp,settings FROM users WHERE id=?', (uid,)).fetchone()
-            can_enter = bool(user['totp']) or (user['role'] != 'admin' and json.loads(user['settings']).get('_two_factor_disabled') is True)
-            stage = 'pending' if not verified else 'full' if can_enter else 'enrollment'
+            from app.passwords import PASSWORD_REQUIRES_FACTOR
+            settings = json.loads(user['settings'])
+            can_enter = bool(user['totp']) or (user['role'] != 'admin' and not settings.get(PASSWORD_REQUIRES_FACTOR)
+                                             and settings.get('_two_factor_disabled') is True)
+            stage = 'pending' if not verified else 'full' if can_enter and not reset_enrollment else 'enrollment'
             started=self.now() if created is None else created
             expires = min(self.now()+SESSION_SECONDS,started+ABSOLUTE_SECONDS) if stage=='full' else self.now()+CHALLENGE_SECONDS
             c.execute('DELETE FROM sessions WHERE expires<=?', (self.now(),))
@@ -215,7 +220,7 @@ class AuthTokens:
                 if self.monitor is not None:
                     login=c.execute('SELECT login FROM users WHERE id=?',(uid,)).fetchone()[0]
                     self.monitor.record(request,'login_success',subject=login,user_id=uid,outcome='success',connection=c)
-        self.cookies(response, sid, uid, stage, csrf, expires, refresh)
+        self.cookies(response, sid, uid, stage, csrf, expires, refresh, reset_enrollment=reset_enrollment)
         return csrf
 
     def clear_cookies(self, response):

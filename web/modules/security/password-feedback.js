@@ -11,7 +11,7 @@ function inspectPassword(password) {
     /\p{Nd}/u.test(password),
     /[\p{P}\p{S}]/u.test(password),
   ];
-  return {tooLong, score: checks.filter(Boolean).length, valid: checks.every(Boolean)};
+  return {tooLong, score: checks.filter(Boolean).length, valid: checks.every(Boolean), canUseFactor: length >= 8 && !tooLong};
 }
 
 function setStatus(element, text) {
@@ -24,6 +24,7 @@ export function newPasswordFields({name, newLabel, repeatLabel}) {
         <div class="new-password-bars" aria-hidden="true">${'<span></span>'.repeat(5)}</div>
         <p id="new-password-strength" role="status"></p>
       </div>
+      <p class="hint password-factor-option" data-password-factor role="status" hidden></p>
       <label>${tHtml(repeatLabel)}<input name="repeat" type="password" required autocomplete="new-password" aria-describedby="new-password-match new-password-error"></label>
       <p class="new-password-match" id="new-password-match" role="status"></p>
       <p class="error" role="alert" id="new-password-error" hidden></p>`;
@@ -36,17 +37,21 @@ export function bindNewPasswordForm(form, name, submit) {
   const strength = $('#new-password-strength', form);
   const bars = $('.new-password-bars', form);
   const match = $('#new-password-match', form);
+  const option = $('[data-password-factor]', form);
+  const button = $('button[type=submit]', form);
+  const originalLabel = button.textContent;
   const updateFeedback = () => {
-    const {tooLong, score, valid} = inspectPassword(password.value);
-    const level = valid ? 'valid' : score >= 3 && !tooLong ? 'partial' : 'weak';
-    const label = tooLong ? 'app:newPasswordTooLong' : {
-      valid: 'app:newPasswordMeetsRequirements',
-      partial: 'app:newPasswordIncomplete',
-      weak: 'app:newPasswordWeak',
-    }[level];
-    bars.parentElement.dataset.passwordLevel = password.value ? level : 'empty';
-    Array.from(bars.children).forEach((bar, index) => bar.classList.toggle('filled', index < score));
+    const {tooLong, score, valid, canUseFactor} = inspectPassword(password.value);
+    const labels = ['app:newPasswordVeryWeak', 'app:newPasswordWeak', 'app:newPasswordMedium',
+      'app:newPasswordIncomplete', 'app:newPasswordMeetsRequirements'];
+    const level = password.value ? Math.max(1,score) : 0;
+    const label = tooLong ? 'app:newPasswordTooLong' : labels[Math.max(0,level-1)];
+    bars.parentElement.dataset.passwordLevel = level || 'empty';
+    Array.from(bars.children).forEach((bar, index) => bar.classList.toggle('filled', index < level));
     setStatus(strength, password.value ? tText(label) : '');
+    option.hidden = valid || !canUseFactor;
+    setStatus(option, option.hidden ? '' : tText('app:newPasswordFactorOption'));
+    setStatus(button, option.hidden ? originalLabel : tText('app:continueWith2Fa'));
 
     const matching = repeat.value && repeat.value === password.value;
     match.dataset.match = repeat.value ? (matching ? 'yes' : 'no') : '';
@@ -60,14 +65,20 @@ export function bindNewPasswordForm(form, name, submit) {
     };
     field.addEventListener('input', onEdit);
     field.addEventListener('change', onEdit);
+    field.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && !option.hidden) {
+        event.preventDefault();
+        button.focus();
+      }
+    });
   }
   updateFeedback();
   formBind(form, async fields => {
     message.hidden = true;
     updateFeedback();
     const value = fields.get(name);
-    const {valid, tooLong} = inspectPassword(value);
-    if (!valid) {
+    const {valid, tooLong, canUseFactor} = inspectPassword(value);
+    if (!valid && !canUseFactor) {
       message.textContent = tText(tooLong ? 'app:newPasswordTooLong' : 'app:newPasswordRequirements');
       message.hidden = false;
       password.focus();
@@ -82,7 +93,7 @@ export function bindNewPasswordForm(form, name, submit) {
       return;
     }
     try {
-      await submit(fields, value);
+      await submit(fields, value, !valid);
     } catch (error) {
       message.textContent = error.message;
       message.hidden = false;

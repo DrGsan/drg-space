@@ -4,8 +4,8 @@ import hashlib,hmac,json,secrets
 from typing import Literal
 import pyotp
 from app.http import Router,Request,Response
-from pydantic import BaseModel,ConfigDict,Field
-from app.passwords import NewPasswordWithSymbol,clear_enrollment
+from pydantic import BaseModel,ConfigDict,Field,StrictBool,model_validator
+from app.passwords import PASSWORD_REQUIRES_FACTOR,clear_enrollment,set_password_mode,validate_password_choice
 
 class PasswordProof(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -13,8 +13,15 @@ class PasswordProof(BaseModel):
 class FactorProof(PasswordProof):
     code:str=Field(default='',max_length=100)
 class ChangePassword(FactorProof):
-    new_password:NewPasswordWithSymbol
+    new_password:str=Field(min_length=8,max_length=256)
+    require_2fa:StrictBool=False
     password_hint:str=Field(default="",max_length=200)
+
+    @model_validator(mode='after')
+    def validate_password(self):
+        validate_password_choice(self.new_password,self.require_2fa)
+        return self
+
 class Code(BaseModel):
     code:str=Field(min_length=1,max_length=100)
 class Activate(BaseModel):
@@ -27,6 +34,22 @@ def verify_account_factor(c,user,code,cipher,now):
     if match is not None:
         c.execute('UPDATE users SET last_counter=? WHERE id=?',(match,user['id']));return True
     return c.execute('DELETE FROM recovery_codes WHERE user_id=? AND code=?',(user['id'],hashlib.sha256(code.strip().upper().encode()).hexdigest())).rowcount==1
+
+def begin_enrollment(c, user, session_token, cipher, stamp, *, pending_password=None):
+    settings = json.loads(user['settings'])
+    old_secrets = {settings.get('_previous_totp_hash')}
+    if settings.get('_pending_totp'):
+        old_secrets.add(hashlib.sha256(cipher.decrypt(settings['_pending_totp'].encode())).hexdigest())
+    secret = pyotp.random_base32()
+    while hashlib.sha256(secret.encode()).hexdigest() in old_secrets:
+        secret = pyotp.random_base32()
+    clear_enrollment(settings)
+    settings.update(_pending_totp=cipher.encrypt(secret.encode()).decode(), _pending_until=stamp+600,
+                    _pending_session=session_token)
+    if pending_password is not None:
+        settings['_pending_password'] = pending_password
+    c.execute('UPDATE users SET settings=? WHERE id=?',(json.dumps(settings),user['id']))
+    return {'secret':secret,'uri':pyotp.TOTP(secret).provisioning_uri(name=user['login'],issuer_name='DrG Space')}
 
 def create_account_security_router(db,session,ready,fail,check_password,hash_password,cipher,now,tokens,protection):
     router=Router()
@@ -42,23 +65,17 @@ def create_account_security_router(db,session,ready,fail,check_password,hash_pas
     @router.post('/api/2fa/enroll')
     def enroll(data:PasswordProof,request:Request):
         s=session(request);attempt(request,'enroll',s)
+        if s['reset_enrollment']:fail(400,localized_message('setupExpiredPleaseStartAgainInThisBrowser'))
         valid=False
         with db() as c:
             c.execute('BEGIN IMMEDIATE');current(c,s);user=c.execute('SELECT * FROM users WHERE id=?',(s['user_id'],)).fetchone()
             if user['totp']:fail(409,localized_message('label2faIsAlreadyEnabled'))
             valid=check_password(data.password,user['password'])
             if valid:
-                settings=json.loads(user['settings']);secret=pyotp.random_base32()
-                previous=settings.get('_previous_totp_hash')
-                if settings.get('_pending_totp'):previous_pending=digest(cipher.decrypt(settings['_pending_totp'].encode()).decode())
-                else:previous_pending=None
-                while digest(secret) in (previous,previous_pending):secret=pyotp.random_base32()
-                clear_enrollment(settings)
-                settings.update(_pending_totp=cipher.encrypt(secret.encode()).decode(),_pending_until=now()+600,_pending_session=s['token'])
-                c.execute('UPDATE users SET settings=? WHERE id=?',(json.dumps(settings),user['id']))
+                enrollment=begin_enrollment(c,user,s['token'],cipher,now())
         if not valid:reject(request,'enroll',s,'Неверный пароль.')
         protection.success(request,'enroll',s['user_id'])
-        return {'secret':secret,'uri':pyotp.TOTP(secret).provisioning_uri(name=s['login'],issuer_name='DrG Space')}
+        return enrollment
 
     @router.post('/api/2fa/confirm')
     def confirm(data:Code,request:Request):
@@ -87,16 +104,30 @@ def create_account_security_router(db,session,ready,fail,check_password,hash_pas
             if user['totp']:fail(409,localized_message('label2faIsAlreadyEnabled'))
             if settings.get('_pending_session')!=s['token'] or settings.get('_pending_until',0)<now() or not settings.get('_pending_codes'):fail(400,localized_message('firstConfirmTheVerificationCodeInThisBrowser'))
             encrypted=settings['_pending_totp'];counter=settings['_pending_counter'];codes=json.loads(cipher.decrypt(settings['_pending_codes'].encode()))
+            change = settings.get('_pending_password')
+            if s['reset_enrollment']:
+                ticket = change.get('reset') if change else None
+                if not ticket or not c.execute('SELECT 1 FROM password_resets WHERE token=? AND user_id=? AND expires>?',(ticket,user['id'],now())).fetchone():
+                    fail(403,localized_message('linkUsedOrExpired'))
+                from app.secret_vault import prevent_factor_reset
+                from app.passkeys import clear_passkeys
+                prevent_factor_reset(c,user['id'],fail)
+                clear_passkeys(c,user['id'])
             clear_enrollment(settings);settings.pop('_two_factor_disabled',None)
+            if change:
+                set_password_mode(settings,True,change['hint'])
+                c.execute('UPDATE users SET password=? WHERE id=?',(change['hash'],user['id']))
+                c.execute('DELETE FROM password_resets WHERE user_id=?',(user['id'],))
             c.execute('UPDATE users SET totp=?,last_counter=?,settings=? WHERE id=?',(encrypted,counter,json.dumps(settings),user['id']))
             c.execute('DELETE FROM recovery_codes WHERE user_id=?',(user['id'],))
             c.executemany('INSERT INTO recovery_codes VALUES(?,?)',[(user['id'],digest(code)) for code in codes])
-            tokens.require_trusted(c,s)
+            if not s['reset_enrollment']:
+                tokens.require_trusted(c,s)
             c.execute('DELETE FROM sessions WHERE user_id=?',(user['id'],))
             from app.registration_invites import complete
             friendship=complete(c,s['user_id'],now(),fail)
             csrf=tokens.issue(response,s['user_id'],True,connection=c,created=s['created'])
-        return {'ok':True,'csrf':csrf,**({'invitation_friendship':friendship} if friendship else {})}
+        return {'ok':True,'csrf':csrf,'password_changed':bool(change),**({'invitation_friendship':friendship} if friendship else {})}
 
     @router.post('/api/security/2fa/disable')
     def disable(data:FactorProof,request:Request,response:Response):
@@ -105,6 +136,8 @@ def create_account_security_router(db,session,ready,fail,check_password,hash_pas
             c.execute('BEGIN IMMEDIATE');current(c,s);user=c.execute('SELECT * FROM users WHERE id=?',(s['user_id'],)).fetchone()
             if user['role']=='admin':fail(403,localized_message('forWebsiteAdministrator2FaIsMandatoryTheOwner'))
             if not user['totp']:fail(409,localized_message('label2faIsAlreadyDisabled'))
+            if json.loads(user['settings']).get(PASSWORD_REQUIRES_FACTOR):
+                fail(409,localized_message('useRegularPasswordBeforeDisabling2Fa'))
             from app.secret_vault import prevent_factor_reset
             prevent_factor_reset(c,user['id'],fail)
             valid=check_password(data.password,user['password']) and factor(c,user,data.code)
@@ -131,12 +164,20 @@ def create_account_security_router(db,session,ready,fail,check_password,hash_pas
             valid=check_password(data.password,user['password']) and factor(c,user,data.code)
             if valid:
                 if check_password(data.new_password,user['password']):fail(422,localized_message('theNewPasswordMustBeDifferentFromThe'))
-                settings=json.loads(user['settings']);clear_enrollment(settings);settings['_password_hint']=data.password_hint.strip()
-                c.execute('UPDATE users SET password=?,settings=? WHERE id=?',(hashed,json.dumps(settings),user['id']))
                 tokens.require_trusted(c,s)
-                c.execute('DELETE FROM sessions WHERE user_id=?',(user['id'],))
-                csrf=tokens.issue(response,s['user_id'],True,connection=c,created=s['created'])
+                if data.require_2fa and not user['totp']:
+                    enrollment=begin_enrollment(c,user,s['token'],cipher,now(),
+                                               pending_password={'hash':hashed,'hint':data.password_hint})
+                    csrf=s['csrf']
+                else:
+                    enrollment=None
+                    settings=json.loads(user['settings']);clear_enrollment(settings)
+                    set_password_mode(settings,data.require_2fa,data.password_hint)
+                    c.execute('UPDATE users SET password=?,settings=? WHERE id=?',(hashed,json.dumps(settings),user['id']))
+                    c.execute('DELETE FROM password_resets WHERE user_id=?',(user['id'],))
+                    c.execute('DELETE FROM sessions WHERE user_id=?',(user['id'],))
+                    csrf=tokens.issue(response,s['user_id'],True,connection=c,created=s['created'])
         if not valid:reject(request,'change-password',s,'Неверный текущий пароль или код 2FA.',403)
         protection.success(request,'change-password',s['user_id'])
-        return {'ok':True,'csrf':csrf}
+        return {'ok':True,'csrf':csrf,**({'enrollment':enrollment} if enrollment else {})}
     return router

@@ -80,13 +80,21 @@ test('administrator copies instructions and a member resets a password from a mo
     const repeatField = recipient.getByLabel('Повторите пароль', {exact: true});
     const strength = recipient.locator('#new-password-strength');
     const match = recipient.locator('#new-password-match');
-    await newField.fill('weak');
-    await expect(strength).toHaveText('Слабый пароль');
-    await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(1);
-    await fillNewPassword(recipient, 'PresentButNoSymbol123');
-    await expect(strength).toHaveText('Выполнены не все требования');
+    for (const [value,label,bars] of [
+      ['weak','Очень слабый пароль',1],
+      ['weak1','Слабый пароль',2],
+      ['Weak1','Средний пароль',3],
+      ['Weak1!','Почти соответствует требованиям',4],
+    ]) {
+      await newField.fill(value);
+      await expect(strength).toHaveText(label);
+      await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(bars);
+    }
+    await fillNewPassword(recipient, 'Weak1!');
+    await newField.fill('PresentButNoSymbol123');
+    await expect(strength).toHaveText('Почти соответствует требованиям');
     await expect(recipient.locator('.new-password-bars .filled')).toHaveCount(4);
-    await expect(recipient.locator('#new-password-error')).toContainText(/строчн.*заглавн/i);
+    await expect(recipient.getByRole('button',{name:'Продолжить с 2FA',exact:true})).toBeVisible();
     await newField.fill(newPassword);
     await repeatField.fill(oldPassword);
     await expect(strength).toHaveText('Пароль соответствует требованиям');
@@ -185,4 +193,44 @@ test('security settings share password feedback and still require the current pa
   await change.click();
   await expect(page.locator('#toast')).toContainText('Пароль изменён.');
   await expect.poll(async () => (await page.request.get(origin + '/api/me')).status()).toBe(200);
+});
+
+test('a shorter password offers explicit 2FA and becomes usable after enrollment', async ({page,browser}) => {
+  const owner=accountApi(page.request);
+  await owner('/setup','POST',{login:'reviewowner',password:oldPassword,token:'browser-test-setup-key'});
+  await enable2fa(owner);
+  await owner('/admin/access/unlock','POST',{password:oldPassword});
+  const member=await owner('/admin/users','POST',{login:'short-member',password:oldPassword});
+  const {url}=await owner('/admin/users/'+member.id+'/password-reset','POST',{});
+  const context=await browser.newContext({locale:'ru-RU',viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  try {
+    const recipient=await context.newPage();
+    await recipient.goto(url);
+    const first=recipient.getByLabel('Новый пароль',{exact:true});
+    const repeat=recipient.getByLabel('Повторите пароль',{exact:true});
+    const short='кедр-сова';
+    await first.fill(short);
+    await repeat.fill(short);
+    const next=recipient.getByRole('button',{name:'Продолжить с 2FA',exact:true});
+    await expect(next).toBeVisible();
+    await expect(recipient.locator('[data-password-factor]')).toContainText('потребуется код из приложения');
+    await repeat.press('Enter');
+    await expect(next).toBeFocused();
+    await next.click();
+    await expect(recipient.getByRole('heading',{name:'Настроим 2FA'})).toBeVisible();
+    await expect(recipient.getByRole('button',{name:'Настроить позже',exact:true})).toHaveCount(0);
+    expect((await recipient.request.get(origin+'/api/notes')).status()).toBe(403);
+    const secret=await recipient.locator('.secret').textContent();
+    await recipient.getByLabel('Код из приложения').fill(code(secret));
+    await recipient.getByRole('button',{name:'Проверить код'}).click();
+    await recipient.getByLabel('Я сохранил резервные коды').check();
+    await recipient.getByRole('button',{name:'Сохранить пароль',exact:true}).click();
+    await expect(recipient.getByRole('heading',{name:'Пароль изменён'})).toBeVisible();
+    await recipient.getByRole('button',{name:'Открыть пространство'}).click();
+    await expect(recipient.getByRole('heading',{name:'Привет, short-member.'})).toBeVisible();
+    const login=await accountApi(context.request)('/login','POST',{login:'short-member',password:short});
+    expect(login.needs_2fa).toBe(true);
+  } finally {
+    await context.close();
+  }
 });
