@@ -1,5 +1,11 @@
 # Updating DrG Space
 
+## 5.6.0
+
+Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as the existing installation. The schema and data directory from 5.5.0 are compatible.
+
+Federated contacts can exchange their current profile thumbnails when both servers run 5.6.0 or later. Conversation names, favorites, pinned state, notification settings, and retention apply to the local account. Clearing the conversation or changing its retention affects the history stored by that account’s server.
+
 ## 5.5.0
 
 Existing 5.4.8 installations need an additive database update for federated text messages. Keep the current database, data directory, encryption key, and Compose files. There are no new environment variables. Build the image first, stop Space, and apply the update before starting the new version. Run each command successfully before proceeding, using the same Compose options you normally use for the app.

@@ -2,6 +2,14 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.6.0] — 2026-12-04 — Avatars and controls for federated chats
+
+- See friends’ profile pictures in the chat list, conversation header, and People and groups when both servers support federation avatars.
+- Search, favorite, pin, mute, and copy links to federated conversations. Set a private name for a friend and manage the retention of your own copy of the chat.
+- Shared projects refresh after your role changes and close when the owner revokes access.
+
+- **Installation:** Rebuild Space with the existing Compose settings and data volumes. An existing 5.5.0 database requires no schema migration.
+
 ## [5.5.0] — 2026-12-04 — Friends and messages between servers
 
 - Share a one-hour invitation link to add a friend on another Space server.
