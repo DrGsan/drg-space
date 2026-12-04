@@ -54,6 +54,25 @@ try{
     await expect(marker('2026-11-04')).toHaveCount(4);
     expect((await marker('2026-11-04').first().boundingBox()).width).toBeGreaterThanOrEqual(5);
     await expect(marker('2026-11-05')).toHaveCount(0);
+    for(const width of [1440,320]){
+      await page.setViewportSize({width,height:900});
+      for(const size of ['1x1','1x2','2x1','2x2']){
+        const widget=page.locator(`.widget-${size}.calendar-panel`);
+        for(const day of ['04','12']){
+          const date=widget.locator(`[data-day="2026-11-${day}"]`);
+          await date.click();
+          await expect(date).toHaveAttribute('aria-pressed','true');
+          await expect.poll(()=>date.evaluate(button=>{
+            const cell=button.getBoundingClientRect(),number=button.firstElementChild.getBoundingClientRect();
+            return Math.max(Math.abs((cell.x+cell.width/2)-(number.x+number.width/2)),
+              Math.abs((cell.y+cell.height/2)-(number.y+number.height/2)));
+          }),`Day ${day} centered in ${size} at ${width}px`).toBeLessThan(0.75);
+          if(day==='04')await expect(date.locator('.calendar-markers i')).toBeVisible();
+        }
+        await widget.locator('[data-day="2026-11-04"]').click();
+      }
+    }
+    await page.setViewportSize({width:1440,height:1000});
     const compact=page.locator('.widget-1x1.calendar-panel');
     const compactReminder=compact.locator('.calendar-agenda-list [data-reminders]');
     await expect(compactReminder).toHaveCount(1);

@@ -51,12 +51,19 @@ def validate_archive(c, fail):
                     not re.fullmatch(r'[a-f0-9]{64}',row['device_id']) or type(row['created']) is not int or row['created']<0): raise ValueError()
         for row in c.execute('SELECT * FROM federation_grants'):
             if (row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['role'] not in ('viewer','editor','none') or type(row['revision']) is not int or row['revision']<1 or row['active'] not in (0,1): raise ValueError()
-        from .messages import validate_payload
+        from .message_files import file_id
+        from .messages import decode,validate_payload
         for row in c.execute('SELECT * FROM federation_messages'):
             if ((row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['created']<0 or
                     row['incoming'] not in (0,1) or row['seen'] not in (0,1) or row['delivered'] != 1):
                 raise ValueError()
-            validate_payload({'message_id':row['client_id'],'text':row['body']})
+            content = decode(row['body'])
+            validate_payload({'message_id':row['client_id'],**content})
+            if not row['incoming'] and 'attachment' in content:
+                file = c.execute("SELECT id,name,size FROM files WHERE id=? AND user_id=? AND kind='file' AND parent_id IS NULL AND deleted IS NULL",
+                                 (file_id(row),row['owner_id'])).fetchone()
+                if not file or file['name']!=content['attachment']['name'] or file['size']!=content['attachment']['size']:
+                    raise ValueError()
         from .calls import validate_federated_call_archive
         validate_federated_call_archive(c, fail)
     except Exception:

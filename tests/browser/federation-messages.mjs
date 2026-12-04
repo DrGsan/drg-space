@@ -56,6 +56,15 @@ try{
           history.push({id:2,client_id:payload.message_id,body:payload.text,created,incoming:0,delivered:0});
           return {message_id:payload.message_id};
         }
+        if(path.endsWith('/attachments')){
+          const bytes=await payload.arrayBuffer();
+          const length=new DataView(bytes).getUint32(0);
+          const header=JSON.parse(new TextDecoder().decode(bytes.slice(4,4+length)));
+          if(header.size!==bytes.byteLength-4-length)throw Error('Incorrect attachment frame');
+          const attachment={name:header.name,size:header.size,sha256:'f'.repeat(64)};
+          history.push({id:3,client_id:header.message_id,body:header.text,attachment,created,incoming:0,delivered:0});
+          return {...header,attachment};
+        }
         if(path==='/federation/info')throw Error('Synthetic peer offline');
         throw Error('Unexpected request: '+path);
       }};
@@ -94,6 +103,15 @@ try{
   await page.getByText('Сообщение, пока сервер недоступен',{exact:true}).waitFor();
   await page.locator('[data-retry]').waitFor();
   assert.equal(await page.evaluate(()=>requests.filter(value=>value.path.endsWith('/queue')).length),1);
+  await page.locator('[data-federation-file]').setInputFiles({
+    name:'Билеты.txt', mimeType:'text/plain', buffer:Buffer.from('fixture tickets'),
+  });
+  await page.locator('[data-federation-file-draft]').getByText(/Билеты\.txt/).waitFor();
+  await page.locator('#chat-main button[type=submit]').click();
+  const uploaded=page.locator('a.federation-chat-file').filter({hasText:'Билеты.txt'});
+  await uploaded.waitFor();
+  assert.match(await uploaded.getAttribute('href'),/\/attachments\/[a-f0-9]{32}\/out$/);
+  await page.locator('[data-federation-file-draft]').waitFor({state:'hidden'});
   await page.locator('[data-federation-menu-toggle]').click();
   await page.locator('[data-federation-action="clear"]').click();
   await page.locator('dialog form button[type=submit]').click();

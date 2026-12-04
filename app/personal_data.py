@@ -25,7 +25,7 @@ from app.modules.tasks import ListPayload, TaskPayload
 MAGIC = b'DRG-PERSONAL-01\x00'
 from app.archive_stream import ArchiveWriter,open_archive,MAX_ARCHIVE
 from app.file_store import file_store,FileStore
-from app.chat_storage import attachment_room
+from app.chat_storage import is_chat_file
 MAX_MEDIA = MAX_ARCHIVE
 Id = Annotated[str, Field(pattern=r'^[a-zA-Z0-9_-]{16}$')]
 AssetId = Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]
@@ -545,7 +545,7 @@ class PersonalData:
             for r in comments:
                 if r['parent_id'] not in comment_ids: r['parent_id'] = None
             tasks=[{key:item[key] for key in Task.model_fields if key in item}|{'list_id':list_ids[item['list_id']]} for item in task_rows]
-            file_rows=[dict(r) for r in c.execute('SELECT id,parent_id,kind,name,mime,size,object_id,created,updated,deleted,trash_batch FROM files WHERE user_id=?',(uid,)) if not attachment_room(r['id'])]
+            file_rows=[dict(r) for r in c.execute('SELECT id,parent_id,kind,name,mime,size,object_id,created,updated,deleted,trash_batch FROM files WHERE user_id=?',(uid,)) if not is_chat_file(r['id'])]
             exported_ids={r['id'] for r in file_rows}
             for file in tracker_files(c,tracker_projects):
                 if file['id'] not in exported_ids:file_rows.append(file);exported_ids.add(file['id'])

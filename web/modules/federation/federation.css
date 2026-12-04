@@ -26,3 +26,8 @@
 }
 
 .federation-person-identity{display:flex;align-items:center;gap:12px;min-width:0}.federation-person-identity .person-avatar{flex:none}
+.federation-file-draft{display:flex;align-items:center;gap:8px;max-width:100%;margin-top:5px;font-size:12px}
+.federation-file-draft[hidden]{display:none}
+.federation-file-draft span,.federation-chat-file strong{min-width:0;overflow-wrap:anywhere}
+.federation-chat-file{display:flex;align-items:baseline;gap:8px;padding:6px;border-radius:6px}
+.federation-chat-file small{flex:none;color:var(--muted)}

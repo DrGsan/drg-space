@@ -17,6 +17,8 @@ def install_routes(service):
     install_revocations(service)
     from .messages import install as install_messages
     install_messages(service)
+    from .message_files import install as install_message_files
+    install_message_files(service)
     router = service.router
 
     def package_for(connection, uid, device_id):

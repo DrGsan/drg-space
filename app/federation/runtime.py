@@ -235,9 +235,10 @@ class FederationRuntime:
         from .directory import PATH as DIRECTORY_PATH
         from .avatars import PATH as AVATAR_PATH
         from .reminders import PATH as REMINDER_PATH
+        from .message_files import PATH as MESSAGE_FILE_PATH
         path, method = environ.get('PATH_INFO'), environ.get('REQUEST_METHOD')
         if not ((path == DISCOVERY_PATH and method == 'GET') or
-                (path in (CHALLENGE_PATH,OPERATION_PATH,REVOCATION_PATH,DIRECTORY_PATH,AVATAR_PATH,REMINDER_PATH) and method == 'POST')):
+                (path in (CHALLENGE_PATH,OPERATION_PATH,REVOCATION_PATH,DIRECTORY_PATH,AVATAR_PATH,REMINDER_PATH,MESSAGE_FILE_PATH) and method == 'POST')):
             start_response('404 Not Found',[('Content-Type','application/json'),('Cache-Control','no-store')])
             return [b'{"error":"not_found"}']
         return self.main.app(environ,start_response)

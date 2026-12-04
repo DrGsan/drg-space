@@ -120,6 +120,8 @@ class Backups:
             for table in ('federation_upload_chunks','federation_uploads','federation_challenges','federation_replay','federation_events','federation_revocations'):
                 target.execute('DELETE FROM '+table)
             target.execute('DELETE FROM federation_messages WHERE delivered=0')
+            from app.federation.message_files import purge as purge_federated_files
+            purge_federated_files(target,self.now(),snapshot=True)
             from app.federation.directory import PENDING as DIRECTORY_PENDING
             target.execute('DELETE FROM app_settings WHERE key LIKE ?', (DIRECTORY_PENDING+'%',))
             from app.federation.reminders import clear_pending

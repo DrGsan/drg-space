@@ -254,8 +254,8 @@ def validate_archive(c,invalid):
         if row['download_limit'] is not None and (type(row['download_limit']) is not int or not 1<=row['download_limit']<=1000000):invalid()
         if type(row['used']) is not int or row['used']<0 or type(row['version']) is not int or row['version']<1:invalid()
     from app.file_scopes import note_attachment_ids,tracker_file_ids
-    from app.chat_storage import attachment_room
+    from app.chat_storage import is_chat_file
     protected=note_attachment_ids(c)|tracker_file_ids(c)
     for row in c.execute("SELECT r.*,f.kind,f.deleted,'file' AS expected_kind FROM file_retention r JOIN files f ON f.id=r.file_id UNION ALL SELECT r.*,f.kind,f.deleted,'folder' AS expected_kind FROM file_folder_retention r JOIN files f ON f.id=r.file_id"):
-        if row['kind']!=row['expected_kind'] or row['deleted'] is not None or row['file_id'] in protected or attachment_room(row['file_id']):invalid()
+        if row['kind']!=row['expected_kind'] or row['deleted'] is not None or row['file_id'] in protected or is_chat_file(row['file_id']):invalid()
         if type(row['not_before']) is not int or row['not_before']<0 or row['due_at'] is not None and (type(row['due_at']) is not int or row['due_at']<row['not_before']):invalid()

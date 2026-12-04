@@ -18,7 +18,7 @@ from app.http import StreamingResponse
 from werkzeug.http import parse_etags
 from pydantic import BaseModel,ConfigDict,Field
 from app.file_store import file_store
-from app.chat_storage import attachment_room
+from app.chat_storage import is_chat_file
 from app.file_scopes import is_note_attachment,file_module_rows,is_tracker_file,tracker_file_ids,lock_tracker_file_projects
 from app.file_trash import FILE_TRASH_SECONDS,purge_file_trash,purge_file_rows
 from app import file_retention_tree, file_sharing as sharing
@@ -104,7 +104,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
     r=Router();store=file_store(db,data_dir);uploads=asyncio.Semaphore(2)
     def own(c,fid,uid,trashed=False):
         row=c.execute('SELECT * FROM files WHERE id=? AND user_id=?',(fid,uid)).fetchone()
-        if not row or attachment_room(fid) or is_note_attachment(c,row) or is_tracker_file(c,row) or (row['deleted'] is not None)!=trashed:fail(404,localized_message('fileOrFolderNotFound'))
+        if not row or is_chat_file(fid) or is_note_attachment(c,row) or is_tracker_file(c,row) or (row['deleted'] is not None)!=trashed:fail(404,localized_message('fileOrFolderNotFound'))
         return row
     def private_check(request,uid,fid=None):
         guard(request)
@@ -129,7 +129,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         share=c.execute('SELECT * FROM file_shares WHERE token=? AND revoked=0 AND (expires IS NULL OR expires>?)',(token,now())).fetchone()
         if not share:fail(404,localized_message('linkNotFoundOrExpired'))
         row=c.execute('SELECT * FROM files WHERE id=?',(share['file_id'],)).fetchone()
-        if not row or row['deleted'] is not None or attachment_room(row['id']) or is_note_attachment(c,row) or is_tracker_file(c,row):fail(404,localized_message('fileIsNoLongerAvailable'))
+        if not row or row['deleted'] is not None or is_chat_file(row['id']) or is_note_attachment(c,row) or is_tracker_file(c,row):fail(404,localized_message('fileIsNoLongerAvailable'))
         if share['mode'] in ('authenticated','users'):
             s=ready(request)
             if share['mode']=='users' and s['login'] not in json.loads(share['allowed']):fail(403,localized_message('thisLoginIsNotInTheAccessList'))
@@ -408,7 +408,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         with db() as c:quota=summary(c,s['user_id'])
         from app.secret_vault import exists
         with db() as c:secret_enabled=exists(c,s['user_id'])
-        return {'items':[dict(serial(sharing.decorate(x,schedules)),shared=x['id'] in shared,**({'shared_until':shared[x['id']]} if view=='shared' else {})) for x in rows if not attachment_room(x['id']) and (view!='shared' or x['id'] in shared)],'breadcrumbs':crumbs,'quota':quota,'max_file_bytes':MAX_FILE_SIZE,'trash_count':count,'secret_enabled':secret_enabled,'refresh_at':min(deadlines,default=None),'server_time':stamp}
+        return {'items':[dict(serial(sharing.decorate(x,schedules)),shared=x['id'] in shared,**({'shared_until':shared[x['id']]} if view=='shared' else {})) for x in rows if not is_chat_file(x['id']) and (view!='shared' or x['id'] in shared)],'breadcrumbs':crumbs,'quota':quota,'max_file_bytes':MAX_FILE_SIZE,'trash_count':count,'secret_enabled':secret_enabled,'refresh_at':min(deadlines,default=None),'server_time':stamp}
     @r.post('/api/files/placement-preview')
     def placement_preview(data:Placement,request:Request):
         uid=guard(request)['user_id']
@@ -474,7 +474,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
             rows=file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NOT NULL AND id=trash_batch ORDER BY deleted DESC,created DESC',(s['user_id'],)),s['user_id'])
         from app.quota import summary
         with db() as c:quota=summary(c,s['user_id'])
-        return {'items':[serial(x) for x in rows if not attachment_room(x['id'])],'quota':quota,'retention_days':7}
+        return {'items':[serial(x) for x in rows if not is_chat_file(x['id'])],'quota':quota,'retention_days':7}
     @r.post('/api/files/folders')
     def folder(data:Folder,request:Request):
         s=guard(request)
@@ -803,7 +803,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
             share=c.execute("SELECT * FROM file_shares WHERE token=? AND mode='password' AND revoked=0 AND (expires IS NULL OR expires>?)",(token,now())).fetchone()
             if not share:fail(404,localized_message('publicationIsUnavailable'))
             row=c.execute('SELECT * FROM files WHERE id=?',(share['file_id'],)).fetchone()
-            if not row or is_note_attachment(c,row) or attachment_room(row['id']) or is_tracker_file(c,row):fail(404,localized_message('publicationIsUnavailable'))
+            if not row or is_note_attachment(c,row) or is_chat_file(row['id']) or is_tracker_file(c,row):fail(404,localized_message('publicationIsUnavailable'))
             try:valid=ph.verify(share['password'],data.password)
             except Exception:valid=False
             if not valid:

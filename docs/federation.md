@@ -10,4 +10,20 @@ Do not expose an unconfigured endpoint or trust arbitrary certificate headers. V
 
 Shared notes use the regular block editor and permissions. File transfers and invitations are bounded and authenticated. Federated personal calls use the private WebRTC/TURN transport; group invitation rooms use LiveKit. See voice-calls.md for transport requirements.
 
+## Private chat attachments
+
+A message can carry one file of up to 50 MiB and an optional caption. Both servers must support attachments. The sender's server stores the encrypted object and charges the sender's normal quota. The recipient's server keeps the message and file metadata. It streams the bytes through the authenticated federation connection when the recipient downloads the file. The recipient's storage quota is unaffected by a download.
+
+Each server checks current friendship, chat access, the exact message and the history retention period. The source also checks that the file is attached to the sender's copy of that message. File requests return downloadable bytes and filenames. Revoking friendship or clearing the relevant history cuts off subsequent downloads. Loss of connectivity leaves the message available for retry or a later download.
+
+## Proposed Drive sharing contract
+
+The owner selects one regular Drive file and one mutually accepted federated contact. The source creates a read-only grant tied to that file, recipient, server and grant revision. The recipient sees the file's name, size and sender in a shared-files list. The file stays in the source server's existing storage under the owner's quota. A personal copy, if offered later, is an explicit action that uses the recipient's quota.
+
+The download request is made through the recipient's authenticated server. The source verifies the signed request, active friendship, exact grant, current owner and live file on each download. The grant exposes only the selected object. Each new grant requires an explicit owner action, and a replacement file needs its own grant.
+
+Revocation immediately invalidates the grant revision on the source. Subsequent requests and the next part of an in-progress transfer fail. Trashing the file, removing its owner or losing access to its source workspace also invalidates the grant. Copies already downloaded remain with the recipient. The interface should distinguish an unavailable source from a revoked share.
+
+Acceptance requires two independent installations, both directions, a non-recipient on a trusted peer, direct-link tests, quota checks, interruption and recovery, and revocation during and after a download. Drive sharing under this contract is a future implementation step.
+
 Keep federation identities, private keys and working data with the existing volume. Do not copy another installation's identity into a new independent server. Backups are governed by the same schema/key compatibility requirements as the rest of the application.

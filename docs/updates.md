@@ -1,5 +1,13 @@
 # Updating DrG Space
 
+## 5.8.0-rc.1
+
+The 5.7.0 schema and data directory are compatible. Rebuild with the existing Compose settings. Both servers need a build with chat attachment support. If your installation uses a custom reverse proxy, allow a request body of at least 51 MiB only on the federated chat attachment upload endpoint. The bundled Caddyfile includes this limit.
+
+## 5.7.0
+
+Rebuild Space with the existing Compose files, environment and volumes using `docker compose up -d --build --no-deps app`. The 5.6.0 schema is compatible. Both servers need 5.7.0 or later to send or receive a reminder offer.
+
 ## 5.6.0
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as the existing installation. The schema and data directory from 5.5.0 are compatible.
