@@ -2,6 +2,14 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.7.0] — 2026-12-04 — Reminders between servers
+
+- Send one reminder to a friend on another Space server. Update or withdraw the offer while it is pending.
+- Accept an incoming offer to add an independent copy to your personal reminders, or decline it.
+- Pending offers retry delivery after a connection problem and expire after seven days.
+
+- **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need this version for reminder sharing. No database migration is required.
+
 ## [5.6.0] — 2026-12-04 — Avatars and controls for federated chats
 
 - See friends’ profile pictures in the chat list, conversation header, and People and groups when both servers support federation avatars.
