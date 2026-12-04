@@ -86,7 +86,7 @@ class Tracker{
  }
  async openProject(project,flush=true){
   if(flush&&!(await this.flush()))return;if(!this.project||projectAddress(this.project)!==projectAddress(project)){this.group=null;this.restoreView(project);}const sequence=++this.sequence;this.project=project;this.context=this.contextFor(project);this.selected=null;this.draft=null;this.items=[];this.error='';this.loading=true;this.render();
-  try{const page=await this.transport.allIssues(project,null,()=>this.current(sequence));if(!this.current(sequence))return;this.syncProject({...page.project,...project.remote?{remote:project.remote}:{}});this.items=page.items;if(this.group&&!(this.project.groups||[]).some(g=>g.id===this.group))this.group=null;this.viewCounts=page.view_counts;this.cursor=page.cursor;this.more=page.more;this.loading=false;this.render();}
+  try{const page=await this.transport.allIssues(project,null,()=>this.current(sequence));if(!this.current(sequence))return;this.syncProject(page.project);this.items=page.items;if(this.group&&!(this.project.groups||[]).some(g=>g.id===this.group))this.group=null;this.viewCounts=page.view_counts;this.cursor=page.cursor;this.more=page.more;this.loading=false;this.render();}
   catch(error){if(this.current(sequence)){this.loading=false;if(![401,403,404,410,423].includes(error.status))this.project=null;this.fail(error);}}
  }
  async loadMore(){if(this.busy||!this.project||!this.more)return;this.busy=true;const sequence=this.sequence;try{const page=await this.transport.issues(this.project,this.cursor,this.group);if(!this.current(sequence))return;const known=new Set(this.items.map(i=>i.id));this.items.push(...page.items.filter(i=>!known.has(i.id)));this.cursor=page.cursor;this.more=page.more;this.render();}catch(error){this.fail(error);}finally{this.busy=false;}}
@@ -106,7 +106,29 @@ class Tracker{
   this.saving=(async()=>{try{const item=await this.transport.update(project,base.id,patch);if(!this.current())return true;if(base.status!==item.status){this.project.counts[base.status]--;this.project.counts[item.status]++;if(this.viewCounts){this.viewCounts[base.status]--;this.viewCounts[item.status]++;}}this.selected=item;editable.forEach(key=>{if(JSON.stringify(this.draft?.[key])===JSON.stringify(submitted[key]))this.draft[key]=item[key];});this.draft.version=item.version;this.updateItem(item);this.ctx.state.dirty=this.dirty();this.error='';this.setStatus(t(this.dirty()?'unsaved':'saved'));return !this.dirty();}catch(error){if(this.current())this.fail(error,false);return false;}finally{this.saving=null;}})();
   return this.saving;
  }
- async checkChanges(){const project=this.project,sequence=this.sequence;try{const current=await this.transport.project(project);if(!this.current(sequence))return;if(current.version===project.version)return;if(this.dirty()||this.selected||this.dialog){this.setStatus(t('updatedRemotely'));return;}const page=await this.transport.allIssues(project,null,()=>this.current(sequence));if(!this.current(sequence))return;this.syncProject({...page.project,...project.remote?{remote:project.remote}:{}});this.items=page.items;if(this.group&&!(this.project.groups||[]).some(g=>g.id===this.group))this.group=null;this.viewCounts=page.view_counts;this.more=page.more;this.cursor=page.cursor;this.render();}catch(error){if(this.current(sequence))this.fail(error);}}
+ async checkChanges(){
+  const project=this.project,sequence=this.sequence;
+  try{
+   const current=await this.transport.project(project);
+   if(!this.current(sequence))return;
+   if(current.remote?.revision!==project.remote?.revision){
+    if(current.editable===project.editable&&(this.dirty()||this.selected||this.dialog)){
+     this.syncProject(current);this.setStatus(t('updatedRemotely'));return;
+    }
+    if(this.dialog){this.dialog.close();this.dialog.remove();this.dialog=null;}
+    this.ctx.state.dirty=false;
+    await this.openProject(current,false);
+    return;
+   }
+   if(current.version===project.version)return;
+   if(this.dirty()||this.selected||this.dialog){this.setStatus(t('updatedRemotely'));return;}
+   const page=await this.transport.allIssues(current,null,()=>this.current(sequence));
+   if(!this.current(sequence))return;
+   this.syncProject(page.project);this.items=page.items;
+   if(this.group&&!(this.project.groups||[]).some(g=>g.id===this.group))this.group=null;
+   this.viewCounts=page.view_counts;this.more=page.more;this.cursor=page.cursor;this.render();
+  }catch(error){if(this.current(sequence))this.fail(error);}
+ }
  setStatus(message){const status=this.shell.querySelector('[data-tracker-status]');if(status)status.textContent=message;}
  fail(error,remove=true){if(!this.current())return;this.error=error.message||t('networkError');if(remove&&[401,403,404,410,423].includes(error.status)){const previous=this.project;this.project=null;this.selected=null;this.draft=null;this.items=[];this.ctx.state.dirty=!!this.inlineDraft;if(previous)this.projects=this.projects.filter(item=>projectAddress(item)!==projectAddress(previous));this.render();if(previous)this.refreshCatalog().then(()=>{if(!this.project)this.render();}).catch(()=>{});return;}this.renderError();}
  renderError(){let area=this.shell.querySelector('[data-tracker-error]');if(!area){this.render();return;}area.hidden=!this.error;area.innerHTML=this.error?`<span>${esc(this.error)}</span>${this.inlineDraft?`<button type="button" data-tracker-inline-open>${t('reviewInline')}</button><button type="button" data-tracker-inline-discard>${t('discardInline')}</button>`:`<button type="button" data-tracker-retry>${t('retry')}</button>`}`:'';}
