@@ -26,3 +26,19 @@ FEDERATION_TABLES = ('federation_metadata','federation_peers','federation_peer_c
 from .calls import FEDERATION_CALLS_SCHEMA
 FEDERATION_SCHEMA += FEDERATION_CALLS_SCHEMA
 FEDERATION_TABLES += ('federation_calls','federation_call_links')
+
+FEDERATED_MESSAGES_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS federation_messages(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL, peer_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+    incoming INTEGER NOT NULL CHECK(incoming IN (0,1)), client_id TEXT NOT NULL,
+    body TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
+    seen INTEGER NOT NULL CHECK(seen IN (0,1)),
+    UNIQUE(owner_id,peer_id,actor_id,incoming,client_id),
+    FOREIGN KEY(owner_id,peer_id,actor_id) REFERENCES federation_contacts(user_id,peer_id,actor_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS federation_messages_thread_idx ON federation_messages(owner_id,peer_id,actor_id,id);
+CREATE INDEX IF NOT EXISTS federation_messages_expiry_idx ON federation_messages(created);
+'''
+FEDERATION_SCHEMA += FEDERATED_MESSAGES_SCHEMA
+FEDERATION_TABLES += ('federation_messages',)

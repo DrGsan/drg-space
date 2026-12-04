@@ -38,7 +38,7 @@ export function roomPreview(room) {
 export function filterRooms(rooms, filter, query='') {
   const needle=query.trim().toLocaleLowerCase(locale());
   return rooms.filter(room => (!needle || `${room.name} ${(room.members||[]).map(person=>personSearch(person)).join(' ')}`.toLocaleLowerCase(locale()).includes(needle)) &&
-    (filter==='all'||filter==='unread'&&room.unread>0||filter==='favorites'&&room.favorite||filter==='direct'&&room.kind==='friends'||filter==='groups'&&room.kind==='family'))
+    (filter==='all'||filter==='unread'&&room.unread>0||filter==='favorites'&&room.favorite||filter==='direct'&&['friends','federation'].includes(room.kind)||filter==='groups'&&room.kind==='family'))
     .sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(b.last_message?.created||0)-(a.last_message?.created||0)||(b.last_message?.id||0)-(a.last_message?.id||0)||a.name.localeCompare(b.name,locale()));
 }
 export function unreadRoomCounts(rooms) {
@@ -47,7 +47,7 @@ export function unreadRoomCounts(rooms) {
     if(!Number.isSafeInteger(room.unread)||room.unread<=0)continue;
     counts.all++;counts.unread++;
     if(room.favorite)counts.favorites++;
-    if(room.kind==='friends')counts.direct++;
+    if(['friends','federation'].includes(room.kind))counts.direct++;
     if(room.kind==='family')counts.groups++;
   }
   return counts;

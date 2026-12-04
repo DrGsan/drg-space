@@ -104,6 +104,7 @@ const pushClient=createPushClient({api});
 let pendingPushSpace=chatFromPushUrl(location.href,location.origin);
 let pendingFamilyExport=familyFromPushUrl(location.href,location.origin);
 let pendingSecurity=location.pathname==='/'&&location.hash==='#admin';
+const hasFriendInvitation=()=>location.pathname==='/'&&location.hash.startsWith('#friend-link=');
 navigator.serviceWorker?.addEventListener('message',event=>{
   if(!event.source?.scriptURL)return;
   const workerUrl=new URL(event.source.scriptURL,location.origin);
@@ -302,7 +303,8 @@ async function finishEnrollment(result) {
     if(location.pathname.startsWith("/f/"))return await fileSharedScreen();
     if(location.pathname.startsWith("/share/"))return await sharedScreen();
     if(location.pathname.startsWith("/invite/"))return await workspaceInvitation();
-    history.replaceState({},"","/");state.view=mobileApp()?"chat":"home";
+    if(!hasFriendInvitation())history.replaceState({},"","/");
+    state.view=mobileApp()?"chat":"home";
     state.selected=null;restoredWorkspaceFor=state.me.id;await loadWorkspace();
   }finally{
     if(result?.invitation_friendship?.status==='unavailable')toast(result.invitation_friendship.message);
@@ -384,6 +386,7 @@ async function readWorkspace(controller) {
       if(moduleEnabled(state,'chat')){state.view='chat';state.chatSpace=pendingPushSpace;}
       pendingPushSpace=null;
     }
+    if(hasFriendInvitation())state.view='social';
     if(pendingFamilyExport){if(state.me.role==='owner'){state.view='admin';state.adminFamilyExportRequested=pendingFamilyExport;}pendingFamilyExport=null;}
     if(pendingSecurity){
       if(state.me.role==='owner'){state.view='admin';state.adminSecurityRequested=true;}
@@ -426,7 +429,7 @@ function renderWorkspaceNow({remember=true,chatList=true}={}) {
   trackerController.destroy();
   chatController.destroy();
   familyPhotosController.destroy();
-  if (state.view !== "notes") history.replaceState({}, "", "/");
+  if (state.view !== "notes" && !(state.view==='social'&&hasFriendInvitation())) history.replaceState({}, "", "/");
   if (state.view==="admin" && !["owner","admin"].includes(state.me.role)) state.view="settings";
   if (["notes", "tracker", "tasks", "chat", "expenses", "files", "family_photos"].includes(state.view) && !moduleEnabled(state, state.view)) {
     state.view = mobileApp()?mobileStart(id=>moduleEnabled(state,id)):"home";
@@ -777,6 +780,11 @@ window.addEventListener("beforeunload", (e) => {
   if (state.dirty) {
     e.preventDefault();
     e.returnValue = "";
+  }
+});
+window.addEventListener('hashchange',()=>{
+  if(hasFriendInvitation()&&state.me?.verified&&!state.me.needs_enrollment&&root.querySelector('.workspace')){
+    void navigateWorkspace('social').catch(error=>toast(error.message));
   }
 });
 async function start() {

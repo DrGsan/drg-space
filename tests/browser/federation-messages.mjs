@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+
+const bundle=await build({entryPoints:['web/modules/chat/index.js'],bundle:true,format:'iife',globalName:'SpaceChat',write:false,
+  loader:{'.css':'empty'},plugins:[{name:'unrelated-inbox',setup(builder){
+    builder.onLoad({filter:/\/modules\/notifications\/index\.js$/},()=>({contents:'export const inboxController={attach(){}};',loader:'js'}));
+  }}]});
+const browser=await (process.env.DRG_BROWSER_ENGINE==='webkit'?webkit:chromium).launch();
+try{
+  const page=await browser.newPage({locale:'ru-RU',viewport:{width:1350,height:900}});
+  await page.route('https://federation-ui.test/**',route=>route.fulfill({contentType:'text/html',body:'<main id="host"></main>'}));
+  await page.goto('https://federation-ui.test/');
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.evaluate(async()=>{
+    const actor='a'.repeat(32),peer='b'.repeat(32),created=Math.floor(Date.now()/1000);
+    const room={peer_id:peer,actor_id:actor,name:'Друг с другого сервера',origin:'https://remote.test:8444',unread:1,
+      last_message:{id:1,body:'Привет через федерацию',created}};
+    const history=[{...room.last_message,client_id:'c'.repeat(32),incoming:1,delivered:1}];
+    window.requests=[];
+    const context={state:{me:{id:'user',role:'owner',settings:{}},spaces:[]},moduleEnabled:()=>false,toast(){},navigate(){},
+      push:{state:async()=>({enabled:true})},async api(path,method,payload){
+        requests.push({path,method,payload});
+        if(path==='/chat/rooms')return {items:[],federated:[room]};
+        if(path==='/chat/typing')return {rooms:{}};
+        if(path===`/federation/chats/${peer}/${actor}`)return {items:history,more:false};
+        if(path.endsWith('/read')){room.unread=0;return {ok:true};}
+        if(path.endsWith('/queue')){
+          history.push({id:2,client_id:payload.message_id,body:payload.text,created,incoming:0,delivered:0});
+          return {message_id:payload.message_id};
+        }
+        if(path==='/federation/info')throw Error('Synthetic peer offline');
+        throw Error('Unexpected request: '+path);
+      }};
+    await SpaceChat.mountChat(document.querySelector('#host'),context);
+  });
+  const conversation=page.locator('[data-room^="federation:"]');
+  assert.match(await conversation.innerText(),/Друг с другого сервера.*Привет через федерацию/s);
+  assert.equal(await conversation.locator('.chat-room-unread').innerText(),'1');
+  await conversation.click();
+  await page.getByText('Привет через федерацию',{exact:true}).last().waitFor();
+  await page.waitForFunction(()=>requests.some(value=>value.path.endsWith('/read')));
+  await page.locator('#chat-main textarea').fill('Сообщение, пока сервер недоступен');
+  await page.locator('#chat-main button[type=submit]').click();
+  await page.getByText('Сообщение, пока сервер недоступен',{exact:true}).waitFor();
+  await page.locator('[data-retry]').waitFor();
+  assert.equal(await page.evaluate(()=>requests.filter(value=>value.path.endsWith('/queue')).length),1);
+  console.log('Federated conversation appears in Messages, marks read and retains an offline queued message.');
+}finally{await browser.close();}

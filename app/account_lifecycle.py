@@ -42,6 +42,8 @@ def destroy(c,uid,stamp,fail):
     if exists(c,uid):fail(409,localized_message('firstDeleteTheUserSSecretStorage'))
     from app.federation.revocations import account_deleted
     account_deleted(c,uid,stamp)
+    from app.federation.directory import PENDING as DIRECTORY_PENDING
+    c.execute('DELETE FROM app_settings WHERE key LIKE ?',(DIRECTORY_PENDING+uid+':%',))
     from app.workspace_lifecycle import transfer_shared_notes,destroy as destroy_space
     transfer_shared_notes(c,uid,fail,stamp)
     for table in ('shares','file_shares'):

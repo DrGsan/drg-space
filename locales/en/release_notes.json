@@ -1,4 +1,8 @@
 {
+  "release5_5_0Title": "Friends and messages between servers",
+  "release5_5_0Change1": "Share a one-hour invitation link to add a friend on another Space server.",
+  "release5_5_0Change2": "Find friends on connected servers by their full address, such as @alex@space.example. People choose whether they can be found this way.",
+  "release5_5_0Change3": "A private text conversation appears in Messages after both people connect. Each server keeps its own copy of the conversation history.",
   "release5_4_8Title": "Notes assistant access in account details",
   "release5_4_8Change1": "Administrators can turn the Notes assistant on or off from an account’s details. Existing access is preserved, and new accounts start with access off.",
   "release5_4_7Title": "Confirm automatic deletion for new Drive files",

@@ -190,6 +190,7 @@ def purge(c,stamp):
     # Message expiry is checked independently of the periodic physical cleanup.
     expired={(row['space_id'],row['id']) for row in c.execute('SELECT space_id,id FROM messages WHERE created<=? OR (expires>0 AND expires<=?)',(cutoff(stamp),stamp))}
     c.execute('DELETE FROM messages WHERE created<=? OR (expires>0 AND expires<=?)',(cutoff(stamp),stamp))
+    c.execute('DELETE FROM federation_messages WHERE created<=?',(cutoff(stamp),))
     if expired:
         for row in c.execute("SELECT id,payload FROM notifications WHERE kind='message'").fetchall():
             data=json.loads(row['payload'])

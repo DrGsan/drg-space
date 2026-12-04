@@ -51,6 +51,12 @@ def validate_archive(c, fail):
                     not re.fullmatch(r'[a-f0-9]{64}',row['device_id']) or type(row['created']) is not int or row['created']<0): raise ValueError()
         for row in c.execute('SELECT * FROM federation_grants'):
             if (row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['role'] not in ('viewer','editor','none') or type(row['revision']) is not int or row['revision']<1 or row['active'] not in (0,1): raise ValueError()
+        from .messages import validate_payload
+        for row in c.execute('SELECT * FROM federation_messages'):
+            if ((row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['created']<0 or
+                    row['incoming'] not in (0,1) or row['seen'] not in (0,1) or row['delivered'] != 1):
+                raise ValueError()
+            validate_payload({'message_id':row['client_id'],'text':row['body']})
         from .calls import validate_federated_call_archive
         validate_federated_call_archive(c, fail)
     except Exception:
@@ -67,6 +73,8 @@ def reset_after_restore(c, now):
     c.execute('UPDATE federation_contact_devices SET active=0')
     c.execute("UPDATE federation_contacts SET status='blocked',invitation=''")
     c.execute('UPDATE federation_grants SET active=0,revision=revision+1')
+    from .directory import PENDING
+    c.execute('DELETE FROM app_settings WHERE key LIKE ?', (PENDING+'%',))
     for table in ('federation_replay','federation_challenges','federation_events','federation_upload_chunks','federation_uploads','federation_revocations'):
         c.execute('DELETE FROM '+table)
     from .calls import reset_federated_calls_after_restore
