@@ -120,6 +120,8 @@ class Backups:
             for table in ('federation_upload_chunks','federation_uploads','federation_challenges','federation_replay','federation_events','federation_revocations'):
                 target.execute('DELETE FROM '+table)
             target.execute('DELETE FROM federation_messages WHERE delivered=0')
+            from app.federation.directory import PENDING as DIRECTORY_PENDING
+            target.execute('DELETE FROM app_settings WHERE key LIKE ?', (DIRECTORY_PENDING+'%',))
             from app.federation.calls import reset_federated_calls_after_restore
             reset_federated_calls_after_restore(target,self.now())
             target.execute("DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ? OR key=?",('passkey:challenge:%','admin-access:%',MISSING_KEY))

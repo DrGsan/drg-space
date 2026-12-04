@@ -126,6 +126,8 @@ def install_routes(service):
 
     from .invitation_links import install as install_links
     install_links(service, package_for, parse_package, store_contact, protect_peer)
+    from .directory import install as install_directory
+    install_directory(service, package_for, parse_package, store_contact)
 
     @router.get('/api/federation/grants')
     def grants():

@@ -250,5 +250,18 @@
   "friendLinkUnavailable": "This invitation is unavailable, expired or already used.",
   "friendLinkOrigin": "Enter the HTTPS address of the other Space site.",
   "friendLinkCapacity": "Too many links. Cancel an existing link or wait for it to expire.",
-  "friendLinkCodeRequired": "Check the code with your friend and try again."
+  "friendLinkCodeRequired": "Check the code with your friend and try again.",
+  "directoryFound": "Person found",
+  "directoryOptIn": "Allow trusted servers to find me by login",
+  "directoryOptInHelp": "People on connected servers can find your name using your exact address.",
+  "directoryCopyAddress": "Copy address",
+  "directoryAddressCopied": "Address copied",
+  "directoryRequests": "Invitations from other servers",
+  "directoryFriendField": "Login or address",
+  "directoryFriendHelp": "Find someone by login or their full server address.",
+  "directoryAddressInvalid": "Enter the exact address, for example @login@server.",
+  "directoryPersonUnavailable": "This person could not be found at that address.",
+  "directoryPeerUnavailable": "This server is unavailable for address search. Connect it with an invitation link first.",
+  "directoryRequestUnavailable": "This request has expired or changed. Refresh the list.",
+  "directoryRequestLimit": "There are too many pending friend requests."
 }

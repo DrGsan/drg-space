@@ -29,7 +29,7 @@ def peers(databases, monkeypatch, request):
         with db.connection() as conn:
             conn.execute('INSERT INTO users(id,login,password,settings,created,role) VALUES(?,?,?,?,?,?)',
                          (uid,name,'test','{"modules":{"chat":true}}',0,'owner'))
-        runtime = FederationRuntime(SimpleNamespace(db=db.connection, data_cipher=db.cipher, DATA=db.root, PUBLIC_URL=origin, app=app))
+        runtime = FederationRuntime(SimpleNamespace(db=db.connection, data_cipher=db.cipher, DATA=db.root, PUBLIC_URL=origin, app=app, protection=SimpleNamespace(rate=lambda *args,**kwargs:None)))
         keys = DeviceKeys.generate()
         device = keys.card(runtime.service.identity.descriptor.server_id, uid)
         runtime.service.local_user = lambda owner=False, user=uid: user

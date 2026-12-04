@@ -1,5 +1,11 @@
 import {tText} from "../../core/i18n.js";
 const messages={
+  directory_address_invalid:tText("federation:directoryAddressInvalid"),
+  directory_person_unavailable:tText("federation:directoryPersonUnavailable"),
+  directory_server_unavailable:tText("federation:directoryPeerUnavailable"),
+  directory_peer_unsupported:tText("federation:directoryPeerUnavailable"),
+  directory_request_unavailable:tText("federation:directoryRequestUnavailable"),
+  directory_request_limit:tText("federation:directoryRequestLimit"),
   federated_messages_disabled:tText("federation:federatedMessagesDisabled"),
   federated_message_invalid:tText("federation:federatedMessageInvalid"),
   federated_message_conflict:tText("federation:federatedMessageConflict"),

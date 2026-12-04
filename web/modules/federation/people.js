@@ -4,6 +4,7 @@ import {contacts,ownContact,addContact,validateContact,operate,knownContact,cont
 import {callsController} from '../chat/calls.js';
 import {federationChatId} from './messages.js';
 import {friendLink,joinFriendLink,linkManager} from './invitation-links.js';
+import {mountFederationDirectory} from './directory.js';
 import './federation.css';
 
 const statuses={confirmed:tText("federation:cardConfirmed"),outgoing:tText("federation:invitationSent"),incoming:tText("federation:invitingYou"),accepted:tText("federation:inFriends"),blocked:tText("federation:communicationDisabled")};
@@ -24,6 +25,7 @@ export async function mountFederationPeople(host,ctx,{refresh=()=>{}}={}){
     links.textContent=tText('federation:friendLinks');
     $('[data-add-contact]',host).before(links);
     const rerender=()=>mountFederationPeople(host,ctx,{refresh});
+    void mountFederationDirectory($('.federation-people',host),ctx,async()=>{await rerender();await refresh();});
     links.onclick=()=>linkManager(ctx,protectedAction,rerender);
     const incomingLink=friendLink();
     if(incomingLink)joinFriendLink(ctx,incomingLink,protectedAction,rerender);

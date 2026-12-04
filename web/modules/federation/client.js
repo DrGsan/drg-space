@@ -147,6 +147,7 @@ export function assertIntent(intent,expected){
 }
 export async function operate(ctx,peerId,targetActorId,operation,payload,{eventId}={}){
   const {uid}=account(ctx),device=await ensureDevice(ctx);unchanged(ctx,uid);
+  if(!await knownContact(ctx,peerId,targetActorId))await loadDirectoryCard(ctx,peerId,targetActorId);
   const owner=await peerPin(ctx,peerId);if(!owner)throw new Error(tText("federation:firstConfirmTheContactServerCardOnThe"));unchanged(ctx,uid);
   const expected={actor_server_id:device.serverId,actor_id:uid,device_id:device.card.device_id,target_actor_id:targetActorId,operation,payload};
   const {intent}=await ctx.api('/federation/prepare','POST',{peer_id:peerId,device_id:device.card.device_id,target_actor_id:targetActorId,operation,payload});unchanged(ctx,uid);
@@ -212,8 +213,17 @@ export async function addContact(ctx,value,{expectedOldDeviceId}={}){
 export async function friendLinkId(token){
   return hex(await digest(encoder.encode(token)));
 }
+async function loadDirectoryCard(ctx,peerId,actorId){
+  const {uid}=account(ctx);
+  let card;
+  try{card=await ctx.api('/federation/directory/card/'+encodeURIComponent(peerId)+'/'+encodeURIComponent(actorId));}
+  catch(error){if([403,404].includes(error.status))return;throw error;}
+  unchanged(ctx,uid);
+  await rememberContact(ctx,card);
+}
 export async function verifyCallActions(ctx,call,known=new Set()){
   if(!call?.federation)return call;
+  if(!await knownContact(ctx,call.federation.peer_id,call.federation.actor_id))await loadDirectoryCard(ctx,call.federation.peer_id,call.federation.actor_id);
   const meta=call.federation,actor=(await peerRecord(ctx,meta.peer_id))?.actors?.[meta.actor_id],cards=actor?.cards||(actor?.device_id?{[actor.device_id]:actor}:{});
   if(!call.outgoing&&meta.home_actor_id!==ctx.state.me?.id||call.outgoing&&(meta.home_actor_id!==meta.actor_id||meta.home_server_id!==meta.peer_id))throw new Error(tText("federation:theCallRefersToADifferentRecipient"));
   return verifyCallEvidence(call,cards,known);

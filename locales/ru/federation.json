@@ -250,5 +250,18 @@
   "friendLinkUnavailable": "Приглашение недоступно, истекло или уже использовано.",
   "friendLinkOrigin": "Укажите HTTPS-адрес другого сайта Space.",
   "friendLinkCapacity": "Слишком много ссылок. Отмените одну или дождитесь истечения срока.",
-  "friendLinkCodeRequired": "Сверьте код с другом и попробуйте ещё раз."
+  "friendLinkCodeRequired": "Сверьте код с другом и попробуйте ещё раз.",
+  "directoryFound": "Пользователь найден",
+  "directoryOptIn": "Разрешить находить меня по логину",
+  "directoryOptInHelp": "Люди на подключённых серверах могут найти ваше имя по точному адресу.",
+  "directoryCopyAddress": "Скопировать адрес",
+  "directoryAddressCopied": "Адрес скопирован",
+  "directoryRequests": "Приглашения с других серверов",
+  "directoryFriendField": "Логин или полный адрес",
+  "directoryFriendHelp": "По логину или полному адресу на другом сервере.",
+  "directoryAddressInvalid": "Укажите точный адрес, например @логин@сервер.",
+  "directoryPersonUnavailable": "Пользователь по этому адресу не найден.",
+  "directoryPeerUnavailable": "Поиск на этом сервере недоступен. Сначала подключите его по ссылке-приглашению.",
+  "directoryRequestUnavailable": "Приглашение истекло или изменилось. Обновите список.",
+  "directoryRequestLimit": "Слишком много ожидающих приглашений."
 }
