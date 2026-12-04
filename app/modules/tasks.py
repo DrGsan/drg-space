@@ -194,6 +194,15 @@ def _task_row(c, tid):
 def serialize_task(row, position=0):
     return {key:row[key] for key in ('id','title','day','done','created','list_id','parent_id','completed_at','version')} | TaskPayload.model_validate(json.loads(row['payload'])).model_dump() | {'position':position}
 
+def insert_task(c, target, data, tid, stamp):
+    payload = data.model_dump(include=set(TaskPayload.model_fields))
+    c.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?)',
+              (tid,target['owner_id'],data.title,data.day or '',int(data.done),stamp))
+    c.execute('INSERT INTO task_details(task_id,list_id,parent_id,payload,completed_at) VALUES(?,?,?,?,?)',
+              (tid,target['id'],data.parent_id,_dump(payload),stamp if data.done else None))
+    task_order.append(c,target['id'],data.parent_id,tid)
+
+
 def task_snapshot(c, uid, stamp, include_shared=True, include_deleted=False):
     from app.task_list_deletion import purge
     purge(c,stamp)
@@ -450,10 +459,7 @@ def create_tasks_router(db, ready, now, fail):
             if c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(target['owner_id'],)).fetchone()[0]>=MAX_TASKS: fail(422,localized_message('maximum5000RemindersPerAccount'))
             tree = _tree(c,target['id']); tid = secrets.token_urlsafe(12)
             chain = _check_tree(tree,tid,data.parent_id,[tid],fail)
-            payload = data.model_dump(include=set(TaskPayload.model_fields))
-            c.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?)',(tid,target['owner_id'],data.title,data.day or '',int(data.done),now()))
-            c.execute('INSERT INTO task_details(task_id,list_id,parent_id,payload,completed_at) VALUES(?,?,?,?,?)',(tid,target['id'],data.parent_id,_dump(payload),now() if data.done else None))
-            task_order.append(c,target['id'],data.parent_id,tid)
+            insert_task(c,target,data,tid,now())
             _uncheck_ancestors(c,chain)
             return serialize_task(_task_row(c,tid),task_order.positions(c,target['id']).get(tid,0))
 

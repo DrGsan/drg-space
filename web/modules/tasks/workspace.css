@@ -47,3 +47,12 @@
 .tasks-shell .tasks-row-title[data-toggle-task-children]{min-height:32px}
 .tasks-shell .tasks-expand{height:32px;margin-top:-6px}
 @media(max-width:700px),(pointer:coarse){.tasks-shell .tasks-row-title[data-toggle-task-children]{min-height:44px}}
+
+.tasks-shell [data-federated-reminders]{position:relative}
+.federated-reminder-badge{position:absolute;inset-block-start:1px;inset-inline-end:0;min-width:16px;padding:1px 3px;border-radius:10px;background:var(--blue);color:#fff;font-size:10px;text-align:center}
+.federated-reminder-list{display:grid;gap:12px;max-height:55vh;overflow:auto;padding-inline-end:2px}
+.federated-reminder-list h3,.federated-reminder-list p{margin:0}
+.federated-reminder-list article{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.federated-reminder-list article small{color:var(--muted)}
+.federated-reminder-notes{white-space:pre-wrap}
+.federated-reminder-actions{display:flex;flex-wrap:wrap;gap:6px;margin-block-start:4px}

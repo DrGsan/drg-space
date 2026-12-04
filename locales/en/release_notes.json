@@ -1,4 +1,8 @@
 {
+  "release5_7_0Title": "Reminders between servers",
+  "release5_7_0Change1": "Send one reminder to a friend on another Space server. Update or withdraw the offer while it is pending.",
+  "release5_7_0Change2": "Accept an incoming offer to add an independent copy to your personal reminders, or decline it.",
+  "release5_7_0Change3": "Pending offers retry delivery after a connection problem and expire after seven days.",
   "release5_6_0Title": "Avatars and controls for federated chats",
   "release5_6_0Change1": "See friends’ profile pictures in the chat list, conversation header, and People and groups when both servers support federation avatars.",
   "release5_6_0Change2": "Search, favorite, pin, mute, and copy links to federated conversations. Set a private name for a friend and manage the retention of your own copy of the chat.",
