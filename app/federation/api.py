@@ -128,6 +128,8 @@ def install_routes(service):
     install_links(service, package_for, parse_package, store_contact, protect_peer)
     from .directory import install as install_directory
     install_directory(service, package_for, parse_package, store_contact)
+    from .avatars import install as install_avatars
+    install_avatars(service)
 
     @router.get('/api/federation/grants')
     def grants():

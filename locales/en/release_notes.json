@@ -1,4 +1,8 @@
 {
+  "release5_6_0Title": "Avatars and controls for federated chats",
+  "release5_6_0Change1": "See friends’ profile pictures in the chat list, conversation header, and People and groups when both servers support federation avatars.",
+  "release5_6_0Change2": "Search, favorite, pin, mute, and copy links to federated conversations. Set a private name for a friend and manage the retention of your own copy of the chat.",
+  "release5_6_0Change3": "Shared projects refresh after your role changes and close when the owner revokes access.",
   "release5_5_0Title": "Friends and messages between servers",
   "release5_5_0Change1": "Share a one-hour invitation link to add a friend on another Space server.",
   "release5_5_0Change2": "Find friends on connected servers by their full address, such as @alex@space.example. People choose whether they can be found this way.",

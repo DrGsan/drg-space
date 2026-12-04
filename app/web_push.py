@@ -275,8 +275,9 @@ class WebPush:
             from app.modules.preferences import module_enabled
             security_notice = row['kind'] == 'security'
             export_notice = row['kind'] == 'family_export_ready'
+            federation_notice = row['kind'] == 'federation_message'
             enabled = user and (user['role']=='owner' if security_notice or export_notice else module_enabled(json.loads(user['settings']), 'chat'))
-            valid = session and enabled and row['kind'] in ('message','family_message','call','security','family_export_ready') and not row['read'] and row['generation'] == row['current_generation']
+            valid = session and enabled and row['kind'] in ('message','family_message','federation_message','call','security','family_export_ready') and not row['read'] and row['generation'] == row['current_generation']
             from app.chat_notifications import muted
             if row['kind'] in ('message','family_message'):
                 valid=valid and not notice.get('silent') and not muted(c,uid,sid,stamp)
@@ -288,7 +289,7 @@ class WebPush:
                 if family_id!=row['id']:return True
                 from app.modules.family_export_events import notice_access as export_access
                 valid=valid and export_access(c,uid,notice,stamp) and bool(family_message)
-            elif not security_notice:valid = valid and bool(c.execute('SELECT 1 FROM space_members WHERE space_id=? AND user_id=?', (sid, uid)).fetchone())
+            elif not security_notice and not federation_notice:valid = valid and bool(c.execute('SELECT 1 FROM space_members WHERE space_id=? AND user_id=?', (sid, uid)).fetchone())
             sender=None;message_text=''
             if security_notice:
                 sender=[localize('DrG Space · Безопасность')]
@@ -300,6 +301,12 @@ class WebPush:
                 from app.modules.family_photo_events import preview
                 sender=[(notice.get('space_name') or localized_text('familyPhotos',language=selected_language))+' · '+(family_message.get('sender') or notice.get('actor',''))] if family_message else None
                 message_text=(preview(family_message) if family_message.get('text','').strip() else localize(preview(family_message))) if family_message else ''
+            elif federation_notice:
+                from app.federation.messages import notice_message
+                message=notice_message(c,uid,notice,stamp,delivery=True) if valid else None
+                valid=valid and bool(message)
+                sender=[notice.get('actor','')]
+                message_text=message['body'][:500] if message else ''
             elif row['kind']=='call':
                 from app.notifications import actor
                 person=actor(c,notice.get('actor_id'),stamp);sender=[personal_name(c,uid,person)]
@@ -313,7 +320,7 @@ class WebPush:
                     person=actor(c,message['sender_id'],stamp);sender=[personal_name(c,uid,person)]
                     text,attachments=decode(message['body']);message_text=mention_text(c,uid,sid,text)[:500] if text else (localize('Вложение') if len(attachments)==1 else localized_text('attachmentsCount',language=selected_language,count=len(attachments)))
             valid = valid and (subscription.get('expirationTime') is None or subscription['expirationTime'] > stamp * 1000)
-            if valid and row['kind'] in ('message','family_message'):
+            if valid and row['kind'] in ('message','family_message','federation_message'):
                 from app.notifications import chat_is_foreground
                 valid=not chat_is_foreground(c,uid,stamp,self.coordinator)
             if not valid:
@@ -324,7 +331,7 @@ class WebPush:
         payload = {'title': sender[0][:80] if sender else localized_text('messagesTitle',language=selected_language), 'body': message_text or localized_text('newMessage',language=selected_language), 'language':selected_language,
                    'url': '/#admin' if security_notice or export_notice else '/#chat/' + sid,
                    'tag': 'drg-security' if security_notice or export_notice else 'drg-message:' + sid, 'badge': badge}
-        if row['kind'] in ('message','family_message'):
+        if row['kind'] in ('message','family_message','federation_message'):
             payload.update(account_id=uid,message_id=notice.get('message_id'))
         if export_notice:payload.update(type='family-export',url='/#admin/family-photos/'+notice['family_group_id'],tag='drg-family-export:'+notice['export_id'])
         if row['kind']=='call':payload.update(type='call',body=localized_text('incomingVoiceCall',language=selected_language),tag='drg-call:'+notice['call_id'])

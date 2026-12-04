@@ -25,7 +25,20 @@ export class TrackerTransport{
  }
  async project(project){
   if(!project.remote)return this.ctx.api('/tracker/projects/'+part(project.id));
-  const result=await this.call(project,'tracker_project');return {...result,remote:{...project.remote,revision:result.grant_revision}};
+  return this.withCurrentGrant(project,async active=>{
+   const result=await this.call(active,'tracker_project');
+   return {...result,remote:{...active.remote,revision:result.grant_revision}};
+  });
+ }
+ async withCurrentGrant(project,read){
+  try{return await read(project);}
+  catch(error){
+   if(!project.remote||error.status!==403)throw error;
+   const address=projectAddress(project);
+   const current=(await this.remoteCatalog(project.remote)).find(item=>projectAddress(item)===address&&!item.pending);
+   if(!current||current.remote.revision===project.remote.revision)throw error;
+   return read(current);
+  }
  }
  async issues(project,after=0,group=null){
   if(!project.remote)return this.ctx.api('/tracker/projects/'+part(project.id)+'/issues?after='+after+'&limit=500'+(project.cancellation_supported?'&include_cancelled=true':'')+(group!==null?'&group_id='+part(group):''));
@@ -33,6 +46,9 @@ export class TrackerTransport{
   result.project={...result.project,remote:project.remote};return result;
  }
  async allIssues(project,group=null,current=()=>true){
+  return this.withCurrentGrant(project,active=>this.collectIssues(active,group,current));
+ }
+ async collectIssues(project,group,current){
   // A complete compact projection prevents filtering/sorting just the oldest
   // page. Keep the previous screen until one consistent project version loads.
   for(let attempt=0;attempt<3;attempt++){

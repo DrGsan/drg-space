@@ -24,3 +24,5 @@
 .workspace .federation-heading [data-add-contact]:focus-visible {
   background: var(--blue-light);
 }
+
+.federation-person-identity{display:flex;align-items:center;gap:12px;min-width:0}.federation-person-identity .person-avatar{flex:none}

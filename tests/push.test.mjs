@@ -44,6 +44,9 @@ test('chat links only accept this origin and a single safe chat identifier',()=>
   assert.equal(chatFromPushUrl('/#chat/space-12_A',origin),'space-12_A');
   assert.equal(chatFromPushUrl('/#chat/telegram:-100123',origin),'telegram:-100123');
   assert.equal(chatFromPushUrl('/#chat/telegram:export:abcdef0123456789',origin),'telegram:export:abcdef0123456789');
+  const federated='federation:'+'a'.repeat(32)+':'+'b'.repeat(32);
+  assert.equal(chatFromPushUrl('/#chat/'+federated,origin),federated);
+  assert.equal(chatFromPushUrl('/#chat/'+federated+'/extra',origin),null);
   for(const value of ['/#chat/telegram:owner','/#chat/telegram:export:xyz','/#chat/telegram:export:abcdef0123456789/extra'])assert.equal(chatFromPushUrl(value,origin),null);
   for(const value of ['https://evil.example/#chat/abc','/share/token#chat/abc','/?redirect=x#chat/abc','/#chat/%3Cscript%3E','/#chat/abc/extra','javascript:alert(1)'])assert.equal(chatFromPushUrl(value,origin),null);
 });

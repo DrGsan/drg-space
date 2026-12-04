@@ -10,7 +10,7 @@ function chatTarget(value) {
     const family=/^#admin\/family-photos\/(-\d{1,20}|export:[a-f0-9]{8,24})$/.exec(url.hash);
     if(family)return {url:'/#admin/family-photos/'+family[1],space:null,family_group:family[1]};
     if (url.hash === '#admin') return {url: '/#admin', space: null, security: true};
-    const match = /^#chat\/((?:[A-Za-z0-9_-]{1,128}|telegram:(?:-\d{1,20}|export:[a-f0-9]{8,24})))$/.exec(url.hash);
+    const match = /^#chat\/((?:[A-Za-z0-9_-]{1,128}|telegram:(?:-\d{1,20}|export:[a-f0-9]{8,24})|federation:[a-f0-9]{32}:[a-f0-9]{32}))$/.exec(url.hash);
     return match ? {url: '/#chat/' + match[1], space: match[1]} : {url: '/', space: null};
   } catch { return {url: '/', space: null}; }
 }

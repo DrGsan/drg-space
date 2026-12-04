@@ -316,6 +316,8 @@ class FederationPrototype:
             uid = self.local_user()
             with self.state.transaction() as connection:
                 result = []
+                from .chat_preferences import for_user
+                personal = for_user(connection.application_connection, uid) if getattr(self.state,'canonical',False) else {}
                 for row in connection.execute('SELECT * FROM contacts WHERE user_id=?', (uid,)).fetchall():
                     item = dict(row); item.pop('user_id',None)
                     peer = connection.execute('SELECT descriptor FROM peers WHERE id=?', (row['peer_id'],)).fetchone()
@@ -325,6 +327,9 @@ class FederationPrototype:
                         profile = connection.execute('SELECT profile FROM profiles WHERE user_id=? AND peer_id=? AND actor_id=?',
                                                      (uid,row['peer_id'],row['actor_id'])).fetchone()
                         item.update(json.loads(profile[0]) if profile else {})
+                        prefs = personal.get(row['peer_id']+':'+row['actor_id'])
+                        if prefs and prefs['nickname']:
+                            item['nickname'] = prefs['nickname']
                         item['devices'] = [json.loads(device['card']) | {'active':bool(device['active'])} for device in
                             connection.execute('SELECT card,active FROM federation_contact_devices WHERE user_id=? AND peer_id=? AND actor_id=?',
                                                (uid,row['peer_id'],row['actor_id']))]
