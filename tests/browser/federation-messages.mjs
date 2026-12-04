@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {readFile} from 'node:fs/promises';
 
 const bundle=await build({entryPoints:['web/modules/chat/index.js'],bundle:true,format:'iife',globalName:'SpaceChat',write:false,
   loader:{'.css':'empty'},plugins:[{name:'unrelated-inbox',setup(builder){
@@ -10,6 +11,12 @@ const browser=await (process.env.DRG_BROWSER_ENGINE==='webkit'?webkit:chromium).
 try{
   const page=await browser.newPage({locale:'ru-RU',viewport:{width:1350,height:900}});
   await page.route('https://federation-ui.test/**',route=>route.fulfill({contentType:'text/html',body:'<main id="host"></main>'}));
+  const photo=await readFile('web/public/assets/wallpapers/abstract-paper.webp');
+  let avatarRequests=0;
+  await page.route('**/api/federation/contacts/*/*/avatar',route=>{
+    ++avatarRequests;
+    return route.fulfill({contentType:'image/webp',body:photo});
+  });
   await page.goto('https://federation-ui.test/');
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.evaluate(async()=>{
@@ -38,6 +45,11 @@ try{
   assert.match(await conversation.innerText(),/Друг с другого сервера.*Привет через федерацию/s);
   assert.equal(await conversation.locator('.chat-room-unread').innerText(),'1');
   await conversation.click();
+  await page.waitForFunction(()=>['[data-room^="federation:"]','#chat-main .chat-header'].every(selector=>{
+    const photo=document.querySelector(selector+' img[data-avatar-source]');
+    return photo?.complete&&photo.naturalWidth>0;
+  }));
+  assert.equal(avatarRequests,1);
   await page.getByText('Привет через федерацию',{exact:true}).last().waitFor();
   await page.waitForFunction(()=>requests.some(value=>value.path.endsWith('/read')));
   await page.locator('#chat-main textarea').fill('Сообщение, пока сервер недоступен');

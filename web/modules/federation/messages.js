@@ -2,6 +2,8 @@ import {tHtml,tText} from '../../core/i18n.js';
 import {$,esc} from '../../core/ui.js';
 import {messageTime} from '../chat/format.js';
 import {operate} from './client.js';
+import {federationAvatar} from './avatars.js';
+import {refreshAvatars} from '../../core/avatar-cache.js';
 
 const route='/federation/chats';
 export const federationChatId=(peer,actor)=>`federation:${peer}:${actor}`;
@@ -14,7 +16,7 @@ export function mountFederationChat(host,ctx,room,{close,changed,visible}){
   const endpoint=`${route}/${room.peer_id}/${room.actor_id}`;
   host.innerHTML=`<header class="chat-header">
     <button class="chat-icon-button chat-back" type="button" data-federation-back aria-label="${tHtml('chat:toChatList')}">‹</button>
-    <div class="chat-header-identity"><span><h2>${esc(room.name)}</h2><small>${esc(room.origin)}</small></span></div>
+    <div class="chat-header-identity">${federationAvatar(room,room.name)}<span><h2>${esc(room.name)}</h2><small>${esc(room.origin)}</small></span></div>
   </header>
   <div class="chat-messages" role="log" aria-label="${tHtml('chat:messageHistory')}" data-federation-history></div>
   <form class="chat-compose"><div class="chat-compose-content">
@@ -44,6 +46,7 @@ export function mountFederationChat(host,ctx,room,{close,changed,visible}){
   async function refresh(older=false){
     if(destroyed||loading)return;
     loading=true;
+    refreshAvatars($('header',host));
     try{
       const before=older?Math.min(...messages.keys()):null;
       const result=await ctx.api(endpoint+(before?`?before=${before}`:''));

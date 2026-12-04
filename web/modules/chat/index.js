@@ -34,6 +34,8 @@ import {spaceAvatar} from '../../core/space-avatar.js';
 import {filterRooms,unreadRoomCounts,messageDay,chatDayLabel,roomDate,sameMessageGroup,messagePreview,roomPreview,messageTextMarkup,presentMentions,canEditMessage} from './format.js';
 
 import {federationChatRooms,mountFederationChat} from '../federation/messages.js';
+import {federationAvatar} from '../federation/avatars.js';
+import {refreshAvatars} from '../../core/avatar-cache.js';
 
 let active;
 export const chatController={destroy(){active?.destroy();active=null;},async flush(){return active?.flush()??true;}};
@@ -99,7 +101,7 @@ class ChatWorkspace {
   saveDraft(){const input=$('#message-body',this.host);if(this.sid&&input)this.drafts.set(this.sid,this.editing?{...this.editing.draft,editing:{message:this.editing.message,text:input.value}}:{text:input.value,reply:this.reply});}
   cancelDrafts(){for(const file of this.pending||[])this.ctx.api(`/chat/${this.sid}/attachments/${file.id}`,'DELETE').catch(()=>{});this.pending=[];}
   other(space){return space.members.find(person=>person.id!==this.ctx.state.me.id)||space.members[0]||this.ctx.state.me;}
-  avatar(space){if(space.id?.startsWith('telegram:'))return telegramAvatar(space);if(space.kind==='federation')return '<span class="person-avatar">'+chatIcon('contact')+'</span>';return spaceAvatar(space,this.ctx.state.me);}
+  avatar(space){if(space.id?.startsWith('telegram:'))return telegramAvatar(space);if(space.kind==='federation')return federationAvatar(space,space.name);return spaceAvatar(space,this.ctx.state.me);}
   allRooms(){return [...this.spaces,...this.telegramSpaces,...this.federationRooms];}
   drawRooms(){
     if(this.disposed||!this.shell)return;
@@ -125,6 +127,7 @@ class ChatWorkspace {
     const roomRows=items.map(s=>`<button type="button" class="chat-room ${s.id===this.sid?'active':''}" data-room="${esc(s.id)}" aria-pressed="${s.id===this.sid}" title="${esc(s.name)}"><span class="chat-room-avatar">${this.avatar(s)}</span><span class="chat-room-copy"><span class="chat-room-title"><strong>${esc(s.name)}</strong>${roomMuted(s)?`<span class="chat-room-muted" aria-label="${tHtml("chat:notificationsAreDisabled")}" title="${tHtml("chat:notificationsAreDisabled")}">${chatIcon('bellOff')}</span>`:''}${s.favorite?`<span class="chat-room-star" aria-label="${tHtml("chat:favourites")}">${chatIcon('star')}</span>`:''}</span><span class="chat-room-preview">${s.kind==='family'&&s.last_message?`${esc(personName(s.last_message.sender_profile||{login:s.last_message.sender}))}: `:''}${esc(roomPreview(s))}</span></span><span class="chat-room-meta">${s.last_message?`<time datetime="${new Date(s.last_message.created*1000).toISOString()}">${roomDate(s.last_message.created)}</time>`:''}${s.unread?`<span class="chat-room-unread" aria-label="${tHtml("chat:unread", {value0:(s.unread)})}">${s.unread>99?'99+':s.unread}</span>`:s.pinned?`<span class="chat-room-pin" aria-label="${tHtml("chat:pinned")}">${chatIcon('pin')}</span>`:''}</span></button>`).join('')||`<div class="chat-list-empty"><p>${this.query?tText("chat:chatNotFound"):this.filter==='favorites'?tText("chat:addChatToFavoritesUsingTheStarIcon"):this.filter==='unread'?tText("chat:noNewMessages"):rooms.length?tText("chat:thereAreNoChatsInThisSectionYet"):tText("chat:addAFriendOrCreateASpace")}</p>${!rooms.length?`<button class="text-link" id="chat-social">${tHtml("chat:peopleAndGroups")}</button>`:''}</div>`;
     const familyStatus=this.telegramUnavailable?`<p class="chat-family-status" role="status">${tHtml("family_photos:chatCatalogTemporarilyUnavailable")}</p>`:'';
     renderMarkup(list,familyStatus+roomRows);
+    if(this.federationRooms.length)refreshAvatars(list);
     list.querySelectorAll('[data-room]').forEach(b=>b.onclick=()=>this.open(b.dataset.room).catch(e=>this.ctx.toast(e.message)));const social=$('#chat-social',this.host);if(social)social.onclick=()=>this.ctx.navigate('social');this.drawTyping();
   }
   listSearch(open,focus=false){
