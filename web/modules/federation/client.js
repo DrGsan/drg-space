@@ -193,7 +193,25 @@ export async function validateContact(value){
   if(!certificate||!devicePattern.test(value.transport?.fingerprint||'')||hex(await digest(unbase64(certificate[1].replace(/\s/g,''))))!==value.transport.fingerprint)throw new Error(tText("federation:theCommunicationCertificateSFingerprintDoesNotMatch"));
   return value;
 }
-export async function addContact(ctx,value,{expectedOldDeviceId}={}){const verified=await validateContact(value);await ensureDevice(ctx);const old=await peerPin(ctx,verified.server.server_id);if(old&&!sameServer(old,verified.server))throw new Error(tText("federation:theKeyOrAddressOfAPreviouslyVerified"));const result=await ctx.api('/federation/contacts/import','POST',{package:verified,confirmed:true,...expectedOldDeviceId?{expected_old_device_id:expectedOldDeviceId}:{}});await peerRecord(ctx,verified.server.server_id,previous=>{const actor=previous.actors?.[verified.actor.actor_id],cards=actor?.cards||(actor?.device_id?{[actor.device_id]:actor}:{});return {...previous,descriptor:verified.server,actors:{...previous.actors,[verified.actor.actor_id]:{last_device_id:verified.actor.device_id,cards:{...cards,[verified.actor.device_id]:verified.actor}}}};});return result;}
+export async function rememberContact(ctx,packageValue){
+  const verified=await validateContact(packageValue),old=await peerPin(ctx,verified.server.server_id);
+  if(old&&!sameServer(old,verified.server))throw new Error(tText("federation:theKeyOrAddressOfAPreviouslyVerified"));
+  await peerRecord(ctx,verified.server.server_id,previous=>{
+    const actor=previous.actors?.[verified.actor.actor_id],cards=actor?.cards||(actor?.device_id?{[actor.device_id]:actor}:{});
+    return {...previous,descriptor:verified.server,actors:{...previous.actors,[verified.actor.actor_id]:{last_device_id:verified.actor.device_id,cards:{...cards,[verified.actor.device_id]:verified.actor}}}};
+  });
+}
+export async function addContact(ctx,value,{expectedOldDeviceId}={}){
+  const verified=await validateContact(value);await ensureDevice(ctx);
+  const old=await peerPin(ctx,verified.server.server_id);
+  if(old&&!sameServer(old,verified.server))throw new Error(tText("federation:theKeyOrAddressOfAPreviouslyVerified"));
+  const result=await ctx.api('/federation/contacts/import','POST',{package:verified,confirmed:true,...expectedOldDeviceId?{expected_old_device_id:expectedOldDeviceId}:{}});
+  await rememberContact(ctx,verified);
+  return result;
+}
+export async function friendLinkId(token){
+  return hex(await digest(encoder.encode(token)));
+}
 export async function verifyCallActions(ctx,call,known=new Set()){
   if(!call?.federation)return call;
   const meta=call.federation,actor=(await peerRecord(ctx,meta.peer_id))?.actors?.[meta.actor_id],cards=actor?.cards||(actor?.device_id?{[actor.device_id]:actor}:{});

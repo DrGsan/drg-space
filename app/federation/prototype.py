@@ -24,6 +24,7 @@ from .transport import PeerTransport
 
 CHALLENGE_PATH = '/_drg/federation/v1/challenge'
 OPERATION_PATH = '/_drg/federation/v1/operation'
+FRIEND_OPERATIONS = ('invite', 'accept', 'accept_link')
 
 
 class PrototypeRouter(Router):
@@ -35,7 +36,7 @@ class PrototypeRouter(Router):
                     return function(**values)
                 except FederationError as error:
                     code = str(error)
-                    status = getattr(error, 'status_code', 409 if code == 'replayed_request' else 503 if 'unavailable' in code else 403)
+                    status = getattr(error, 'status_code', 409 if code == 'replayed_request' else 410 if code == 'link_unavailable' else 503 if 'unavailable' in code else 403)
                     return Response(canonical({'error': code}), status=status, content_type='application/json')
                 except ValidationError:
                     return Response(canonical({'error': 'invalid_fields'}), status=422, content_type='application/json')
@@ -389,7 +390,9 @@ class FederationPrototype:
                     raise FederationError('invitation_state')
                 if intent.operation == 'accept' and (contact['status'] not in ('incoming', 'accepted') or contact['invitation'] != intent.payload['invitation']):
                     raise FederationError('invitation_state')
-                if intent.operation not in ('invite','accept') and contact['status'] != 'accepted':
+                if intent.operation == 'accept_link' and contact['status'] not in ('confirmed', 'accepted'):
+                    raise FederationError('invitation_state')
+                if intent.operation not in FRIEND_OPERATIONS and contact['status'] != 'accepted':
                     raise FederationError('friendship_required')
                 if intent.operation == 'call_invite' and self.calls:
                     self.calls.reserve_outgoing(connection,uid,card,peer,intent.target_actor_id,intent.payload,int(time.time()))
@@ -401,12 +404,12 @@ class FederationPrototype:
                         self.calls.outgoing_failed(connection,uid,card,intent.payload['id'],int(time.time()),
                                                    definitive=getattr(error,'status_code',503) in (400,401,403,404,409,410,422))
                 raise
-            if intent.operation in ('invite', 'accept'):
+            if intent.operation in FRIEND_OPERATIONS:
                 with self.state.transaction() as connection:
                     # Never revive a contact revoked while the network was in flight.
                     contact = self.contact(connection, uid, peer.server_id, intent.target_actor_id)
                     status = 'outgoing' if intent.operation == 'invite' else 'accepted'
-                    invitation = intent.event_id if intent.operation == 'invite' else intent.payload['invitation']
+                    invitation = intent.payload['invitation'] if intent.operation == 'accept' else intent.event_id
                     connection.execute('UPDATE contacts SET status=?,invitation=? WHERE user_id=? AND peer_id=? AND actor_id=?',
                                        (status, invitation, uid, peer.server_id, intent.target_actor_id))
             return result
@@ -424,11 +427,9 @@ class FederationPrototype:
             with self.state.transaction() as connection:
                 self.peer(connection, peer.server_id)
                 contact = self.contact(connection, intent.target_actor_id, peer.server_id, intent.actor_id,
-                                       accepted=intent.operation not in ('invite','accept'))
-                if intent.operation not in ('invite','accept'):
-                    card = self.confirmed_card(connection,intent.target_actor_id,peer.server_id,intent.actor_id,intent.device_id)
-                else:
-                    card = self.confirmed_card(connection,intent.target_actor_id,peer.server_id,intent.actor_id,intent.device_id,accepted=False)
+                                       accepted=intent.operation not in FRIEND_OPERATIONS)
+                card = self.confirmed_card(connection,intent.target_actor_id,peer.server_id,intent.actor_id,intent.device_id,
+                                           accepted=intent.operation not in FRIEND_OPERATIONS)
                 verify_device(card, self.identity.descriptor.server_id, intent.model_dump(), data['proof'], int(time.time()))
                 self.state.use_challenge(connection, intent.nonce, peer.server_id, int(time.time()))
                 # Resource authorization is checked again even for a known event.
@@ -438,7 +439,7 @@ class FederationPrototype:
                 elif getattr(self.state,'canonical',False) and intent.operation.startswith('database_'):
                     from .databases import authorize
                     authorize(self,connection,peer,intent)
-                elif getattr(self.state,'canonical',False) and intent.operation not in ('invite','accept','catalog') and not intent.operation.startswith('call_'):
+                elif getattr(self.state,'canonical',False) and intent.operation not in (*FRIEND_OPERATIONS,'catalog') and not intent.operation.startswith('call_'):
                     from .notes import effective_grant
                     note_id = intent.payload.get('parent_id') if intent.operation=='create' else intent.payload.get('note_id')
                     grant = effective_grant(self,connection,note_id,peer.server_id,intent.actor_id,intent.device_id,
@@ -470,7 +471,10 @@ class FederationPrototype:
                 else:
                     if cache and connection.execute('SELECT COUNT(*) FROM events').fetchone()[0] >= (100000 if getattr(self.state,'canonical',False) else 1024):
                         raise FederationError('event_capacity')
-                    if intent.operation in ('invite', 'accept'):
+                    if intent.operation == 'accept_link':
+                        from .invitation_links import accept
+                        result = accept(connection, contact, intent, peer.server_id)
+                    elif intent.operation in ('invite', 'accept'):
                         result = self.friendship(connection, contact, intent, peer.server_id)
                     elif intent.operation.startswith('call_'):
                         if not self.calls: raise FederationError('calls_unavailable')
@@ -549,7 +553,9 @@ class FederationPrototype:
             from .calls import validate_call_payload
             validate_call_payload(intent.operation,intent.payload)
             return
-        fields = {'invite': (), 'accept': ('invitation',), 'read': ('note_id', 'revision'),
+        if intent.operation == 'accept_link' and not getattr(self.state,'canonical',False):
+            raise FederationError('unsupported_operation')
+        fields = {'invite': (), 'accept': ('invitation',), 'accept_link': ('link_id',), 'read': ('note_id', 'revision'),
                   'update': ('note_id', 'revision', 'epoch', 'update'), 'catalog':(),
                   'create':('parent_id','title','blocks'),'delete':('note_id','revision'),
                   'asset_read':('note_id','revision','asset_id','offset','length'),
@@ -580,6 +586,8 @@ class FederationPrototype:
         for name in ('name','mime','body','epoch','update'):
             if name in intent.payload and not isinstance(intent.payload[name],str): raise FederationError('invalid_fields')
         if intent.operation == 'accept' and (not isinstance(intent.payload['invitation'], str) or not re.fullmatch(r'[a-f0-9]{32}', intent.payload['invitation'])):
+            raise FederationError('invalid_invitation')
+        if intent.operation == 'accept_link' and (not isinstance(intent.payload['link_id'], str) or not re.fullmatch(r'[a-f0-9]{64}', intent.payload['link_id'])):
             raise FederationError('invalid_invitation')
 
     def friendship(self, connection, contact, intent, peer_id):

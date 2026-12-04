@@ -1,5 +1,9 @@
 import {tText} from "../../core/i18n.js";
 const messages={
+  link_unavailable:tText("federation:friendLinkUnavailable"),
+  link_invalid_origin:tText("federation:friendLinkOrigin"),
+  link_capacity:tText("federation:friendLinkCapacity"),
+  link_confirmation_required:tText("federation:friendLinkCodeRequired"),
   federation_disabled:tText("federation:communicationWithOtherServersHasBeenDisabledBy"),
   transport_not_configured:tText("federation:theWebsiteOwnerHasNotYetConfiguredA"),
   configure_https_and_encryption_first:tText("federation:firstConfigureHttpsAndDataEncryptionOnThe"),

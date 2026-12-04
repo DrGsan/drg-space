@@ -2,6 +2,7 @@ import {tText,tHtml} from "../../core/i18n.js";
 import {$,esc,formBind} from '../../core/ui.js';
 import {contacts,ownContact,addContact,validateContact,operate,knownContact,contactFingerprint} from './client.js';
 import {callsController} from '../chat/calls.js';
+import {friendLink,joinFriendLink,linkManager} from './invitation-links.js';
 import './federation.css';
 
 const statuses={confirmed:tText("federation:cardConfirmed"),outgoing:tText("federation:invitationSent"),incoming:tText("federation:invitingYou"),accepted:tText("federation:inFriends"),blocked:tText("federation:communicationDisabled")};
@@ -17,6 +18,14 @@ export async function mountFederationPeople(host,ctx,{refresh=()=>{}}={}){
     }
     const people=await contacts(ctx);if(!host.isConnected)return;
     host.innerHTML=`<section class="preference-group preference-rows federation-people"><div class="federation-heading"><h2 class="preference-group-title">${tHtml("federation:otherDrgServers")}</h2><div><button class="text-link" data-own-contact>${tHtml("federation:myCard")}</button><button class="secondary compact" data-add-contact>${tHtml("federation:addAFriendFromAnotherServer")}</button></div></div><div class="federation-contacts">${people.length?people.map((contact,index)=>{const {name,origin}=labels(contact);return `<article class="panel federation-person" data-federation-person="${index}"><div><strong>${esc(name)}</strong><small>${esc(origin)}</small><span class="hint">${esc(statuses[contact.status]||contact.status)}</span></div><div class="federation-person-actions">${contact.status==='confirmed'?`<button class="secondary compact" data-federation-invite>${tHtml("federation:inviteToFriends")}</button>`:''}${contact.status==='incoming'?`<button class="primary compact" data-federation-accept>${tHtml("federation:acceptInvitation")}</button>`:''}${contact.status==='accepted'?`<button class="primary compact" data-federation-notes>${tHtml("federation:sharedNotes")}</button><button class="secondary compact" data-federation-call>${tHtml("federation:call")}</button>`:''}${contact.status!=='blocked'?`<button class="text-link danger-link" data-federation-revoke>${tHtml("federation:disableCommunication")}</button>`:''}</div></article>`;}).join(''):`<div class="federation-empty"><p class="muted">${tHtml("federation:confirmedFriendsFromOtherServersWillAppearHere")}</p></div>`}</div><p class="hint">${tHtml("federation:askYourFriendToSendYouTheirCard")}</p><p class="error" data-federation-error role="alert"></p></section>`;
+    const links=document.createElement('button');
+    links.className='secondary compact';
+    links.textContent=tText('federation:friendLinks');
+    $('[data-add-contact]',host).before(links);
+    const rerender=()=>mountFederationPeople(host,ctx,{refresh});
+    links.onclick=()=>linkManager(ctx,protectedAction,rerender);
+    const incomingLink=friendLink();
+    if(incomingLink)joinFriendLink(ctx,incomingLink,protectedAction,rerender);
     $('[data-own-contact]',host).onclick=()=>contactDialog(ctx);
     const settings=document.createElement('button');settings.className='text-link';settings.textContent=tText("federation:devicesAndCommunication");settings.dataset.federationSettings='';$('[data-own-contact]',host).before(settings);settings.onclick=()=>connectionDialog(ctx,info,()=>mountFederationPeople(host,ctx,{refresh}));
     $('[data-add-contact]',host).onclick=()=>importContactDialog(ctx,()=>mountFederationPeople(host,ctx,{refresh}));
