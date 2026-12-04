@@ -9,7 +9,7 @@ import {federationAvatar} from './avatars.js';
 import './federation.css';
 
 const statuses={confirmed:tText("federation:cardConfirmed"),outgoing:tText("federation:invitationSent"),incoming:tText("federation:invitingYou"),accepted:tText("federation:inFriends"),blocked:tText("federation:communicationDisabled")};
-const labels=contact=>({name:contact.display_name||contact.login||contact.actor_id,origin:contact.origin||contact.server?.origin||contact.peer_id});
+const labels=contact=>({name:contact.nickname||contact.display_name||contact.login||contact.actor_id,origin:contact.origin||contact.server?.origin||contact.peer_id});
 function errorText(error){return error.status===404?tText("federation:thisServerDoesNotCurrentlyCommunicateWithOther"):error.message;}
 export async function mountFederationPeople(host,ctx,{refresh=()=>{}}={}){
   host.innerHTML=`<section class="preference-group preference-rows federation-people"><h2 class="preference-group-title">${tHtml("federation:otherDrgServers")}</h2><div class="federation-empty"><p class="muted">${tHtml("federation:checkingConnection")}</p></div></section>`;

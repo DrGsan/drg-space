@@ -33,7 +33,7 @@ export function chatFromPushUrl(value, origin) {
   try {
     const url = new URL(value, origin);
     if (url.origin !== origin || url.pathname !== '/' || url.search) return null;
-    const match = /^#chat\/((?:[A-Za-z0-9_-]{1,128}|telegram:(?:-\d{1,20}|export:[a-f0-9]{8,24})))$/.exec(url.hash);
+    const match = /^#chat\/((?:[A-Za-z0-9_-]{1,128}|telegram:(?:-\d{1,20}|export:[a-f0-9]{8,24})|federation:[a-f0-9]{32}:[a-f0-9]{32}))$/.exec(url.hash);
     return match ? match[1] : null;
   } catch { return null; }
 }

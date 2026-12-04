@@ -26,7 +26,7 @@ def notify(c,uid,kind,payload,stamp):
     silent=kind in ('message','family_message') and muted(c,uid,payload.get('space_id'),stamp)
     if silent:payload={**payload,'silent':True}
     cursor=c.execute('INSERT INTO notifications(user_id,kind,payload,created) VALUES(?,?,?,?)',(uid,kind,json.dumps(payload,ensure_ascii=False),stamp))
-    if kind in ('message','family_message','call','security','family_export_ready') and not silent:
+    if kind in ('message','family_message','federation_message','call','security','family_export_ready') and not silent:
         from app.web_push import enqueue
         enqueue(c,uid,cursor.lastrowid,stamp)
     c.execute('DELETE FROM notifications WHERE user_id=? AND id NOT IN (SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 1000)',(uid,uid))
@@ -104,6 +104,9 @@ class InboxView:
         if kind=='family_message':
             from app.modules.family_photo_events import notice_access
             if not self.user or not notice_access(c,uid,data,user=self.user,settings=self.settings):return False
+        if kind=='federation_message':
+            from app.federation.messages import notice_message
+            if not notice_message(c,uid,data,stamp):return False
         if kind in ('message','call'):
             if sid not in self.members:return False
             if sid not in self.pending:

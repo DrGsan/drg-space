@@ -7,13 +7,16 @@ from flask import request
 
 from app.account_lifecycle import pending
 from app.chat_storage import cutoff
+from app.http import Request
 from app.modules.preferences import module_enabled
+from . import chat_preferences
 from .identity import FederationError
 
 SEND = 'message_send'
 MAX_LENGTH = 4000
 PAGE_SIZE = 50
 IDENTITY = re.compile(r'[a-f0-9]{32}')
+NOTICE = 'federation_message'
 
 
 def validate_payload(payload):
@@ -48,14 +51,58 @@ def persist(service, connection, peer_id, intent, *, incoming):
 def save_message(db, uid, peer_id, actor_id, payload, *, incoming):
     address = (uid, peer_id, actor_id, int(incoming), payload['message_id'])
     stamp = int(time.time())
-    db.execute('INSERT INTO federation_messages(owner_id,peer_id,actor_id,incoming,client_id,body,created,delivered,seen) '
-               'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,peer_id,actor_id,incoming,client_id) DO NOTHING',
-               (*address, payload['text'], stamp, int(incoming), int(not incoming)))
-    row = db.execute('SELECT body,created FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=? AND incoming=? AND client_id=?',
+    inserted = db.execute('INSERT INTO federation_messages(owner_id,peer_id,actor_id,incoming,client_id,body,created,delivered,seen) '
+                          'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,peer_id,actor_id,incoming,client_id) DO NOTHING',
+                          (*address, payload['text'], stamp, int(incoming), int(not incoming)))
+    row = db.execute('SELECT id,body,created FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=? AND incoming=? AND client_id=?',
                      address).fetchone()
     if row['body'] != payload['text'] or row['created'] <= cutoff(stamp):
         raise FederationError('federated_message_conflict')
+    if incoming and inserted.rowcount:
+        prefs = chat_preferences.read(db, uid, peer_id, actor_id)
+        if prefs['mute_until'] <= stamp:
+            profile = db.execute('SELECT profile FROM federation_profiles WHERE user_id=? AND peer_id=? AND actor_id=?',
+                                 (uid, peer_id, actor_id)).fetchone()
+            person = json.loads(profile[0]) if profile else {}
+            name = prefs['nickname'] or person.get('display_name') or person.get('login') or actor_id
+            from app.notifications import notify
+            notify(db, uid, NOTICE, {'space_id': conversation_id(peer_id, actor_id), 'message_id': row['id'],
+                                    'actor': name, 'preview': row['body'][:500]}, stamp)
     return {'message_id': payload['message_id']}
+
+
+def conversation_id(peer_id, actor_id):
+    return f'federation:{peer_id}:{actor_id}'
+
+
+def notice_message(db, uid, notice, stamp, *, delivery=False):
+    sid = notice.get('space_id')
+    match = re.fullmatch(r'federation:([a-f0-9]{32}):([a-f0-9]{32})', sid) if isinstance(sid, str) else None
+    message_id = notice.get('message_id')
+    if not match or type(message_id) is not int or not enabled(db, uid):
+        return None
+    active = db.execute("SELECT value FROM federation_metadata WHERE key='enabled'").fetchone()
+    if not active or active[0] != 'true':
+        return None
+    peer_id, actor_id = match.groups()
+    prefs = chat_preferences.read(db, uid, peer_id, actor_id)
+    if delivery and prefs['mute_until'] > stamp:
+        return None
+    return db.execute("""
+        SELECT m.body FROM federation_messages m
+        JOIN federation_contacts c ON c.user_id=m.owner_id AND c.peer_id=m.peer_id AND c.actor_id=m.actor_id
+        JOIN federation_peers p ON p.id=m.peer_id AND p.active=1
+        WHERE m.owner_id=? AND m.peer_id=? AND m.actor_id=? AND m.id=? AND m.incoming=1
+          AND m.created>? AND c.status='accepted' AND (m.seen=0 OR ?=0)
+    """, (uid,peer_id,actor_id,message_id,chat_preferences.history_cutoff(prefs,stamp),int(delivery))).fetchone()
+
+
+def dismiss_notices(db, uid, peer_id, actor_id, through=None):
+    sid = conversation_id(peer_id, actor_id)
+    for row in db.execute('SELECT id,payload FROM notifications WHERE user_id=? AND kind=? AND read=0', (uid,NOTICE)).fetchall():
+        payload = json.loads(row['payload'])
+        if payload.get('space_id') == sid and (through is None or payload.get('message_id',0) <= through):
+            db.execute('UPDATE notifications SET read=1 WHERE id=? AND user_id=?', (row['id'],uid))
 
 
 def delivered(service, connection, peer_id, intent):
@@ -84,14 +131,32 @@ def catalog(db, uid, stamp):
             WHERE owner_id=c.user_id AND peer_id=c.peer_id AND actor_id=c.actor_id AND created>?)
         WHERE c.user_id=? AND c.status='accepted' ORDER BY m.id DESC
     """, (cutoff(stamp), cutoff(stamp), uid)).fetchall()
+    preferences = chat_preferences.for_user(db, uid)
     items = []
     for row in rows:
+        peer_id, actor_id = row['peer_id'], row['actor_id']
+        prefs = preferences.get(f'{peer_id}:{actor_id}', chat_preferences.DEFAULTS)
         profile = json.loads(row['profile'] or '{}')
-        items.append(dict(peer_id=row['peer_id'], actor_id=row['actor_id'], unread=row['unread'],
+        name = profile.get('display_name') or profile.get('login') or actor_id
+        last, unread = row, row['unread']
+        if prefs['retention']:
+            since = chat_preferences.history_cutoff(prefs, stamp)
+            last = db.execute('SELECT id,body,created FROM federation_messages WHERE owner_id=? AND peer_id=? '
+                              'AND actor_id=? AND created>? ORDER BY id DESC LIMIT 1', (uid,peer_id,actor_id,since)).fetchone()
+            unread = db.execute('SELECT COUNT(*) FROM federation_messages WHERE owner_id=? AND peer_id=? '
+                                'AND actor_id=? AND created>? AND incoming=1 AND seen=0', (uid,peer_id,actor_id,since)).fetchone()[0]
+        items.append(dict(peer_id=peer_id, actor_id=actor_id, unread=unread,
                           origin=json.loads(row['descriptor'])['origin'],
-                          name=profile.get('display_name') or profile.get('login') or row['actor_id'],
-                          last_message={key:row[key] for key in ('id','body','created')} if row['id'] is not None else None))
+                          name=prefs['nickname'] or name, profile_name=name, login=profile.get('login') or '',
+                          last_message={key:last[key] for key in ('id','body','created')} if last and last['id'] is not None else None,
+                          **prefs))
     return items
+
+
+def page(db, owner, peer, actor_id, before, since, limit):
+    return db.execute('SELECT id,client_id,body,created,incoming,delivered FROM federation_messages '
+                      'WHERE owner_id=? AND peer_id=? AND actor_id=? AND created>? AND id<? ORDER BY id DESC LIMIT ?',
+                      (owner,peer,actor_id,since,before,limit)).fetchall()
 
 
 def install(service):
@@ -115,10 +180,65 @@ def install(service):
         before = cursor(request.args['before']) if 'before' in request.args else 9007199254740991
         with service.state.transaction() as connection:
             db = authorize(service, connection, uid, peer_id, actor_id)
-            records = db.execute('SELECT id,client_id,body,created,incoming,delivered FROM federation_messages '
-                                 'WHERE owner_id=? AND peer_id=? AND actor_id=? AND created>? AND id<? ORDER BY id DESC LIMIT ?',
-                                 (uid,peer_id,actor_id,cutoff(int(time.time())),before,PAGE_SIZE+1)).fetchall()
-            return {'items': [dict(row) for row in reversed(records[:PAGE_SIZE])], 'more':len(records)>PAGE_SIZE}
+            prefs = chat_preferences.read(db, uid, peer_id, actor_id)
+            since = chat_preferences.history_cutoff(prefs, int(time.time()))
+            records = page(db, uid, peer_id, actor_id, before, since, PAGE_SIZE+1)
+            return {'items': [dict(row) for row in reversed(records[:PAGE_SIZE])], 'more':len(records)>PAGE_SIZE,
+                    'retention_cutoff': since, 'preferences': prefs}
+
+    @router.get('/api/federation/chats/<peer_id>/<actor_id>/search')
+    def search(peer_id, actor_id):
+        uid = service.local_user()
+        query = request.args.get('q', '').strip().casefold()
+        if not 1 <= len(query) <= 120:
+            raise FederationError('invalid_fields')
+        before = cursor(request.args['before']) if 'before' in request.args else 9007199254740991
+        service.m.protection.rate(Request(request), 'federated-chat-search', 60, subject=uid)
+        with service.state.transaction() as connection:
+            db = authorize(service, connection, uid, peer_id, actor_id)
+            prefs = chat_preferences.read(db, uid, peer_id, actor_id)
+            since = chat_preferences.history_cutoff(prefs, int(time.time()))
+            rows = page(db, uid, peer_id, actor_id, before, since, 501)
+            items = []
+            scanned = 0
+            for row in rows[:500]:
+                scanned += 1
+                if query in row['body'].casefold():
+                    items.append(dict(row))
+                if len(items) == PAGE_SIZE:
+                    break
+            return {'items': items[::-1], 'next_before': rows[scanned-1]['id'] if scanned < len(rows) else None}
+
+    @router.put('/api/federation/chats/<peer_id>/<actor_id>/preferences')
+    def update_preferences(peer_id, actor_id):
+        uid = service.local_user()
+        body, _ = service.body()
+        stamp = int(time.time())
+        changes = chat_preferences.change(body, stamp)
+        with service.state.transaction() as connection:
+            db = authorize(service, connection, uid, peer_id, actor_id)
+            existing = chat_preferences.read(db, uid, peer_id, actor_id)
+            prefs = existing | changes
+            if prefs['retention'] != existing['retention']:
+                since = max(chat_preferences.history_cutoff(value, stamp) for value in (existing, prefs))
+                db.execute('DELETE FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=? AND created<=?',
+                           (uid, peer_id, actor_id, since))
+                prefs['history_version'] += 1
+            chat_preferences.save(db, uid, peer_id, actor_id, prefs)
+        return prefs
+
+    @router.delete('/api/federation/chats/<peer_id>/<actor_id>/history')
+    def clear_history(peer_id, actor_id):
+        uid = service.local_user()
+        with service.state.transaction() as connection:
+            db = authorize(service, connection, uid, peer_id, actor_id)
+            db.execute('DELETE FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=?',
+                       (uid, peer_id, actor_id))
+            dismiss_notices(db, uid, peer_id, actor_id)
+            prefs = chat_preferences.read(db, uid, peer_id, actor_id)
+            prefs['history_version'] += 1
+            chat_preferences.save(db, uid, peer_id, actor_id, prefs)
+        return prefs
 
     @router.post('/api/federation/chats/<peer_id>/<actor_id>/queue')
     def queue(peer_id, actor_id):
@@ -139,4 +259,5 @@ def install(service):
             db = authorize(service, connection, uid,peer_id,actor_id)
             db.execute('UPDATE federation_messages SET seen=1 WHERE owner_id=? AND peer_id=? AND actor_id=? AND incoming=1 AND id<=? AND seen=0',
                        (uid,peer_id,actor_id,through))
+            dismiss_notices(db, uid, peer_id, actor_id, through)
         return {'ok': True}

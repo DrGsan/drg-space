@@ -263,5 +263,11 @@
   "directoryPersonUnavailable": "This person could not be found at that address.",
   "directoryPeerUnavailable": "This server is unavailable for address search. Connect it with an invitation link first.",
   "directoryRequestUnavailable": "This request has expired or changed. Refresh the list.",
-  "directoryRequestLimit": "There are too many pending friend requests."
+  "directoryRequestLimit": "There are too many pending friend requests.",
+  "retainDefault": "3 months · default",
+  "retentionLocalHelp": "The period applies to your copy, including existing messages. The other person has their own history.",
+  "retentionLocalLabel": "Keep my history for",
+  "clearLocalHistoryHelp": "Messages will be removed from your copy of the conversation. The other person keeps their history.",
+  "notificationDuration": "For how long",
+  "searchNoMessages": "No messages found"
 }
