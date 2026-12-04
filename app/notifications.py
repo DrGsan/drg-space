@@ -30,6 +30,7 @@ def notify(c,uid,kind,payload,stamp):
         from app.web_push import enqueue
         enqueue(c,uid,cursor.lastrowid,stamp)
     c.execute('DELETE FROM notifications WHERE user_id=? AND id NOT IN (SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 1000)',(uid,uid))
+    return cursor.lastrowid
 
 def connected(c,a,b,stamp=None):
     stamp=stamp if stamp is not None else int(time.time())
@@ -70,7 +71,7 @@ class InboxView:
         self.members=members if members is not None else {r[0] for r in c.execute('SELECT space_id FROM space_members WHERE user_id=?',(uid,))}
         self.user=c.execute('SELECT role,settings FROM users WHERE id=?',(uid,)).fetchone()
         self.settings=json.loads(self.user['settings']) if self.user else {}
-        self.messages={};self.pending={};self.notes={};self.actors={}
+        self.messages={};self.pending={};self.notes={};self.actors={};self.list_notices={}
         self.next_expiry=stamp+30
 
     def prime(self,rows):
@@ -107,6 +108,14 @@ class InboxView:
         if kind=='federation_message':
             from app.federation.messages import notice_message
             if not notice_message(c,uid,data,stamp):return False
+        if kind=='federated_task_invitation':
+            from app.federation.task_list_notices import visible
+            key = tuple(data.get(field,'') for field in ('peer_id','sender_id','invitation_id','list_id'))
+            if not all(isinstance(value,str) for value in key):return False
+            if key not in self.list_notices:self.list_notices[key]=visible(c,uid,data,stamp,self.settings)
+            notice=self.list_notices[key]
+            if not notice:return False
+            self.next_expiry=min(self.next_expiry,notice[0]['expires'])
         if kind in ('message','call'):
             if sid not in self.members:return False
             if sid not in self.pending:
@@ -152,6 +161,12 @@ class InboxView:
             from app.task_invitations import get
             invitation=get(self.c,data.get('list_id',''),data.get('invitation_id',''),self.stamp)
             data['pending']=bool(invitation and invitation['recipient_id']==self.uid)
+        if row['kind']=='federated_task_invitation':
+            from app.federation.task_lists import person
+            notice,origin=self.list_notices[tuple(data[key] for key in ('peer_id','sender_id','invitation_id','list_id'))]
+            data.update(pending=notice['status']=='pending',origin=origin,
+                        actor_profile=person(self.c,self.uid,data['peer_id'],data['sender_id'],origin))
+            item['expires']=notice['expires']
         if row['kind']=='tracker_invitation':
             data['pending']=bool(self.c.execute("SELECT 1 FROM tracker_members WHERE project_id=? AND actor_id=? AND peer_id='' AND state='pending'",(data.get('project_id',''),self.uid)).fetchone())
         from app.chat_notifications import mute_until
@@ -229,7 +244,15 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
         for sid,mid in cleared.items():reads[sid]=max(reads.get(sid,0),mid)
         from app.modules.family_photo_events import read_map,has_access
         reads.update({'telegram:'+gid:mid for gid,mid in read_map(view.settings).items() if view.user and has_access(view.settings,view.user['role'],gid)})
-        result={'items':items,'unread':unread,'cursor':cursor,'more':len(rows)==100,'chat_cleared':cleared,'message_reads':reads}
+        list_invitations={}
+        for row in c.execute("SELECT id,kind,payload,read,created FROM notifications WHERE user_id=? "
+                             "AND kind='federated_task_invitation' AND created>?",(uid,view.stamp-RETENTION)):
+            data=json.loads(row['payload'])
+            if view.permitted(row,data):
+                notice,_=view.list_notices[tuple(data[key] for key in ('peer_id','sender_id','invitation_id','list_id'))]
+                list_invitations[str(row['id'])]={'pending':notice['status']=='pending','read':bool(row['read'])}
+        result={'items':items,'unread':unread,'cursor':cursor,'more':len(rows)==100,'chat_cleared':cleared,
+                'message_reads':reads,'list_invitations':list_invitations}
         return result,view.next_expiry,members
 
     def live_snapshot(uid,after=None,*,chat=False):
@@ -360,7 +383,9 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
                 dirty.clear()
                 initial,next_refresh,chat_cursor,calls_cursor,members=await blocking(live_snapshot,s['user_id'],chat=True)
                 update_room_keys(members)
-            cursor=initial['cursor'];unread=initial['unread'];cleared=initial['chat_cleared'];reads=initial['message_reads'];await ws.send_json({'type':'ready','call_events':True,**initial})
+            cursor=initial['cursor'];unread=initial['unread'];cleared=initial['chat_cleared'];reads=initial['message_reads']
+            list_invitations=initial['list_invitations']
+            await ws.send_json({'type':'ready','call_events':True,**initial})
             receiver=asyncio.create_task(ws.receive_text())
             waker=asyncio.create_task(dirty.wait())
             while True:
@@ -402,9 +427,11 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
                     await ws.send_json({'type':'chat_changed'})
                     chat_cursor=latest
                 cursor=updates['cursor']
-                if updates['items'] or updates['unread']!=unread or updates['chat_cleared']!=cleared or updates['message_reads']!=reads:
+                if (updates['items'] or updates['unread']!=unread or updates['chat_cleared']!=cleared
+                        or updates['message_reads']!=reads or updates['list_invitations']!=list_invitations):
                     await ws.send_json({'type':'notifications',**updates})
                 unread=updates['unread'];cleared=updates['chat_cleared'];reads=updates['message_reads']
+                list_invitations=updates['list_invitations']
                 if updates['more']:dirty.set()
         except (HTTPError,ValueError,TypeError,asyncio.TimeoutError):
             with suppress(RuntimeError,WebSocketDisconnect):await ws.close(code=4401 if accepted else 4403)

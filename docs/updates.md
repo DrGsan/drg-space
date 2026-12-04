@@ -1,6 +1,6 @@
 # Updating DrG Space
 
-## 5.7.1-rc.1
+## 5.7.1-rc.2
 
 Rebuild Space with the existing Compose files, environment and volumes. The 5.7.0 schema is compatible. Both installations need this version to share a reminder list. Earlier accepted reminders remain in their recipient's personal list. The legacy single-reminder offer endpoints are retired.
 

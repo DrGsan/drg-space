@@ -2,10 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.7.1-rc.1] — 2026-12-04 — Share reminder lists with friends on other servers
+## [5.7.1-rc.2] — 2026-12-04 — Share reminder lists with friends on other servers
 
 - Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.
 - External friends show their server in list settings, People and groups, and the conversation header.
+- Accept or decline invitations in the regular notification inbox. Delivery retries after a connection problem.
 
 - **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need list sharing support. Previously accepted single reminders remain in the recipient’s list. Pending single-reminder offers expire on their original schedule.
 

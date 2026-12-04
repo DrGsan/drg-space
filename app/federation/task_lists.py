@@ -140,7 +140,7 @@ def execute(db, uid, peer, actor, action, data, stamp):
             db.execute('DELETE FROM app_settings WHERE key=?',(key(uid,lid,peer,actor),))
         elif grant['status']=='pending':
             store(db,key(uid,lid,peer,actor),grant | {'status':'active'})
-        return {'ok':True}
+        return {'ok':True,'expires':grant['expires']}
     if grant['status']!='active':
         fail(404)
     tasks._prepare(db,uid,stamp)
@@ -201,6 +201,7 @@ def install(service):
 
     @router.post(LOCAL+'/<lid>/members')
     def invite(lid):
+        from .task_list_notices import enqueue
         uid = service.local_user()
         data,_ = service.body()
         service.fields(data,('peer_id','actor_id'))
@@ -209,43 +210,66 @@ def install(service):
         stamp = int(time.time())
         with service.state.transaction() as connection:
             db,_ = authorize(service,connection,uid,peer,actor)
-            live_list(db,uid,lid)
+            row = live_list(db,uid,lid)
             name = key(uid,lid,peer,actor)
             existing = next((item for item in grants(db,uid,stamp) if
                              (item['list_id'],item['peer_id'],item['actor_id'])==(lid,peer,actor)),None)
             if not existing:
                 if participants(db,uid,lid,stamp)>=49:
                     fail(422)
-                store(db,name,{'id':secrets.token_hex(16),'owner_id':uid,'peer_id':peer,'actor_id':actor,
-                               'list_id':lid,'status':'pending','expires':stamp+LIFETIME})
+                grant = {'id':secrets.token_hex(16),'owner_id':uid,'peer_id':peer,'actor_id':actor,
+                         'list_id':lid,'status':'pending','expires':stamp+LIFETIME}
+                store(db,name,grant)
+                enqueue(db,grant,stamp,list_name=json.loads(row['payload'])['name'])
             return {'ok':True}
 
     @router.delete(LOCAL+'/<lid>/members/<peer>/<actor>')
     def revoke(lid,peer,actor):
+        from .task_list_notices import enqueue,pending_record
         uid = service.local_user()
         with service.state.transaction() as connection:
             db = connection.application_connection
             live_list(db,uid,valid(lid,TASK_ID))
-            db.execute('DELETE FROM app_settings WHERE key=?',(key(uid,lid,valid(peer),valid(actor)),))
+            name = key(uid,lid,valid(peer),valid(actor))
+            grant = pending_record(db,name)
+            if grant:
+                enqueue(db,grant,int(time.time()))
+                db.execute('DELETE FROM app_settings WHERE key=?',(name,))
         return {'ok':True}
 
     @router.post(LOCAL+'/peer/<peer>/<actor>')
     def relay(peer,actor):
+        from .task_list_notices import settle
         uid = service.local_user()
         data,_ = service.body()
         service.fields(data,('action','data'))
         valid(peer);valid(actor)
+        action,arguments = data['action'],data['data']
+        if action not in ('catalog','tasks','accept','decline','create','update','move','delete') or not isinstance(arguments,dict):
+            fail(422)
+        decision = action in ('accept','decline')
+        if decision:
+            service.fields(arguments,('list_id','grant_id'))
+            lid,grant_id = valid(arguments['list_id'],TASK_ID),valid(arguments['grant_id'])
         with service.state.transaction() as connection:
             _,descriptor = authorize(service,connection,uid,peer,actor)
         try:
             result = service.transport.post(descriptor,PATH,data|{'actor':uid,'target':actor},int(time.time()))
         except FederationError as error:
             status = getattr(error,'status_code',503)
+            if decision and status in (403,404):
+                with service.state.transaction() as connection:
+                    settle(connection.application_connection,uid,peer,actor,lid,grant_id,'revoked')
             if status in (403,404,409,422):
                 fail(status)
             raise
         with service.state.transaction() as connection:
-            authorize(service,connection,uid,peer,actor)
+            db,_ = authorize(service,connection,uid,peer,actor)
+            if decision:
+                if not isinstance(result,dict) or result.get('ok') is not True:
+                    raise FederationError('peer_result_unavailable')
+                settle(db,uid,peer,actor,lid,grant_id,'accepted' if action=='accept' else 'declined',
+                       expires=result.get('expires'))
         return result
 
     @router.post(PATH)
@@ -261,7 +285,12 @@ def install(service):
         with service.state.transaction() as connection:
             db,_ = authorize(service,connection,uid,peer.server_id,actor)
             try:
-                result = execute(db,uid,peer.server_id,actor,action,arguments,int(time.time()))
+                stamp = int(time.time())
+                if action=='notice':
+                    from .task_list_notices import receive
+                    result = receive(db,uid,peer.server_id,actor,arguments,stamp)
+                else:
+                    result = execute(db,uid,peer.server_id,actor,action,arguments,stamp)
             except HTTPError as error:
                 fail(error.status_code)
         return service.signed_result(peer,verified,result)

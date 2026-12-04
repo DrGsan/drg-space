@@ -1,9 +1,10 @@
 """A federated friend edits the same reminder list under a scoped live grant."""
 import time
 
-from app.federation import task_lists
+from app.federation import task_list_notices as notices, task_lists
 from app.http import HTTPError
 from app.modules.tasks import create_tasks_router
+from app.notifications import create_notifications_router
 from tests.test_federation_messages import peers
 from tests.test_federation_runtime import databases
 
@@ -14,9 +15,11 @@ def fail(status, message):
 
 def install_tasks(nodes):
     for node in nodes:
-        router = create_tasks_router(node.db.connection,lambda request, uid=node.uid:{'user_id':uid},
-                                     lambda:int(time.time()),fail)
-        node.runtime.main.app.include_router(router)
+        actor = lambda request, uid=node.uid:{'user_id':uid}
+        now = lambda:int(time.time())
+        node.runtime.main.app.include_router(create_tasks_router(node.db.connection,actor,now,fail))
+        node.runtime.main.app.include_router(create_notifications_router(
+            node.db.connection,actor,None,lambda *args,**kwargs:None,None,now,fail,'https://'+node.name+'.example'))
 
 
 def api(node, method, path, body=None, *, status=200):
@@ -95,3 +98,77 @@ def test_reinvite_requires_a_fresh_grant_and_current_friendship(peers):
     with owner.runtime.state.transaction() as conn:
         conn.execute("UPDATE contacts SET status='blocked' WHERE user_id=?",(owner.uid,))
     relay(friend,owner,'tasks',{'after':''},status=403)
+
+
+def ready_jobs(node):
+    with node.db.connection() as conn:
+        rows=conn.execute('SELECT key,value FROM app_settings WHERE key LIKE ?',(notices.OUTBOX+'%',)).fetchall()
+        for row in rows:
+            job=notices.pending_record(conn,row['key'])
+            task_lists.store(conn,row['key'],job | {'next':0})
+
+
+def notifications(node):
+    return api(node,'GET','/api/notifications')
+
+
+def test_inbox_invitation_retries_and_accepts_without_duplicate(peers,monkeypatch):
+    owner,friend=peers
+    install_tasks(peers)
+    shared=api(owner,'POST','/api/task-lists',{'name':'Список для друга'})
+    reminder=api(owner,'POST','/api/tasks',{'title':'Проверить время','list_id':shared['id']})
+    friend.runtime.stop()
+    invite(owner,friend,shared['id'])
+    assert notices.deliver(owner.service)
+    assert notifications(friend)['unread']==0
+
+    monkeypatch.setenv('FEDERATION_BIND_PORT',str(friend.port))
+    friend.runtime.refresh()
+    ready_jobs(owner)
+    assert notices.deliver(owner.service)
+    invite(owner,friend,shared['id'])
+    assert not notices.deliver(owner.service)
+    inbox=notifications(friend)
+    assert inbox['unread']==1
+    item,=inbox['items']
+    payload=item['payload']
+    assert item['kind']==notices.KIND and payload['list_name']==shared['name'] and payload['pending']
+    assert 'Проверить время' not in str(item)
+    assert payload['peer_id']==owner.device.server_id and payload['sender_id']==owner.uid
+    assert relay(friend,owner,'tasks',{'after':''})['items']==[]
+    grant={'list_id':payload['list_id'],'grant_id':payload['invitation_id']}
+    relay(friend,owner,'accept',grant)
+    relay(friend,owner,'accept',grant)
+    inbox=notifications(friend)
+    assert inbox['unread']==0
+    assert inbox['list_invitations']=={str(item['id']):{'read':True,'pending':False}}
+    assert relay(friend,owner,'tasks',{'after':''})['items'][0]['id']==reminder['id']
+
+
+def test_revoking_pending_notice_and_declining_remove_actions(peers):
+    owner,friend=peers
+    install_tasks(peers)
+    shared=api(owner,'POST','/api/task-lists',{'name':'Совместное'})
+    invite(owner,friend,shared['id'])
+    assert notices.deliver(owner.service)
+    item,=notifications(friend)['items']
+    payload=item['payload']
+    grant={'list_id':payload['list_id'],'grant_id':payload['invitation_id']}
+    revoke(owner,friend,shared['id'])
+    assert notices.deliver(owner.service)
+    assert notifications(friend)['list_invitations']=={}
+    relay(friend,owner,'accept',grant,status=404)
+
+    peer=friend.service.identity.descriptor
+    owner.service.transport.post(peer,task_lists.PATH,{
+        'actor':owner.uid,'target':friend.uid,'action':'notice',
+        'data':grant|{'expires':item['expires'],'list_name':shared['name']},
+    },int(time.time()))
+    assert notifications(friend)['items']==[]
+    invite(owner,friend,shared['id'])
+    assert notices.deliver(owner.service)
+    replacement,=notifications(friend)['items']
+    assert replacement['payload']['invitation_id']!=grant['grant_id']
+    relay(friend,owner,'decline',grant|{'grant_id':replacement['payload']['invitation_id']})
+    assert notifications(friend)['items']==[]
+    assert relay(friend,owner,'catalog')['items']==[]

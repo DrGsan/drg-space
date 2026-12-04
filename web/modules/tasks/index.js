@@ -7,7 +7,7 @@ import {colors,listIcons,smartViews,taskIcon,taskFields,editableTask,patchFields
 import './workspace.css';
 import {ReminderDrag,siblingOrder,taskMoveRevision} from './move.js';
 import {externalLabel} from '../federation/labels.js';
-import {emptyFederation,federatedMembers,fetchFederation,listTask,relay,route} from './federation.js';
+import {emptyFederation,federatedMembers,fetchFederation,listTask,route} from './federation.js';
 let active;
 export const tasksController={destroy(){active?.destroy();active=null;},flush(){return active?.flush()??Promise.resolve(true);}};
 export function mountTaskWorkspace(host,ctx){active?.destroy();active=new TaskWorkspace(host,ctx);active.mount();}
@@ -77,15 +77,12 @@ class TaskWorkspace{
  applySnapshot(localTasks,localLists,localFriends,{initial,preservePanel,background,externalReady=false}){
   const tasks=[...localTasks,...this.external.tasks],lists=[...localLists.map(list=>federatedMembers(list,this.external.managed)),...this.external.lists],
    friends=[...localFriends,...this.external.friends];
-  const pendingMarker=this.external.invites.map(list=>list.id+' '+list.name).join('|');
   // Compare the same active/trash partition on both sides. The server returns
   // both sets; comparing it with active lists alone causes a repaint every poll.
   const activeLists=lists.filter(list=>!list.deletion),deletedLists=lists.filter(list=>list.deletion);
   const unchanged=background&&reminderSnapshot(tasks,activeLists,deletedLists,friends,today())===reminderSnapshot(this.tasks,this.lists,this.deletedLists,this.friends,this.renderedDay);
   this.tasks=tasks;this.ctx.state.tasks=tasks;this.deletedLists=deletedLists;this.lists=activeLists;this.friends=friends;
-  const sameInvites=this.pendingMarker===pendingMarker;
-  this.pendingMarker=pendingMarker;
-  if(unchanged&&sameInvites)return;
+  if(unchanged)return;
   if(this.view.kind==='list'&&!this.lists.some(list=>list.id===this.view.id)&&(externalReady||!this.view.id?.startsWith('federation:')))this.view={kind:'list',id:lists.find(list=>list.is_default)?.id||lists[0]?.id||null};
   if(this.taskBase&&!tasks.some(task=>task.id===this.taskBase.id)&&!this.dirty()){this.panel=null;this.taskBase=null;this.taskDraft=null;}
   this.renderSidebar();this.renderCenter();
@@ -159,18 +156,6 @@ class TaskWorkspace{
   $('.tasks-user-lists',this.host).innerHTML=this.lists.map(list=>`<button type="button" class="tasks-list-button ${this.view.kind==='list'&&this.view.id===list.id?'is-active':''}" data-task-list="${esc(list.id)}" aria-pressed="${this.view.kind==='list'&&this.view.id===list.id}" title="${esc(list.name)}" style="--tasks-list-color:${listColor(list)}"><span class="tasks-list-symbol">${taskIcon(list.icon)}</span><span class="tasks-list-name">${esc(list.name)}</span>${list.shared?`<span class="tasks-shared-symbol" title="${tHtml("tasks:sharedList")}">${taskIcon('users')}</span>`:''}<small>${this.tasks.filter(task=>task.list_id===list.id&&!task.done).length}</small></button>`).join('')||`<p class="tasks-small-note">${tHtml("tasks:noListsYet")}</p>`;
   this.host.querySelectorAll('[data-task-list]').forEach(button=>button.onclick=()=>this.changeView({kind:'list',id:button.dataset.taskList}));
   const listHost=$('.tasks-user-lists',this.host);
-  if(this.external.invites.length){
-   listHost.insertAdjacentHTML('beforeend',`<section class="tasks-deleted-lists"><h3>${tHtml('tasks:listInvitations')}</h3>${this.external.invites.map((list,index)=>`<div class="tasks-deleted-list"><strong>${esc(list.name)}</strong><span>${esc(personName(list.remote))} · ${esc(externalLabel(list.remote))}</span><div class="tasks-property-actions"><button type="button" class="tasks-text-button" data-accept-remote-list="${index}">${tHtml('social:accept')}</button><button type="button" class="tasks-text-button" data-decline-remote-list="${index}">${tHtml('social:decline')}</button></div></div>`).join('')}</section>`);
-   for(const action of ['accept','decline'])for(const button of listHost.querySelectorAll('[data-'+action+'-remote-list]')){
-    const list=this.external.invites[Number(button.getAttribute('data-'+action+'-remote-list'))];
-    button.onclick=()=>this.act(async()=>{
-     const address=list.remote;
-     await relay(this.ctx,address,action,{list_id:address.list_id,grant_id:address.grant_id});
-     if(action==='accept')this.view={kind:'list',id:list.id};
-     await this.refresh({waitForExternal:true});
-    });
-   }
-  }
   if(this.deletedLists.length){listHost.insertAdjacentHTML('beforeend',`<section class="tasks-deleted-lists"><h3>${tHtml("tasks:recentlyDeletedLists")}</h3>${this.deletedLists.map(list=>`<div class="tasks-deleted-list"><strong>${esc(list.name)}</strong><span>${tHtml("tasks:deletionDeadline",{value0:esc(new Date(list.deletion.delete_at*1000).toLocaleString(locale(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))})}</span><span data-list-countdown="${list.deletion.delete_at}"></span><button type="button" class="tasks-text-button" data-restore-list="${esc(list.id)}">${tHtml("tasks:restoreList")}</button></div>`).join('')}</section>`);
   this.host.querySelectorAll('[data-restore-list]').forEach(button=>button.onclick=()=>this.act(async()=>{const list=await this.ctx.api('/task-lists/'+encodeURIComponent(button.dataset.restoreList)+'/restore','POST',{});this.view={kind:'list',id:list.id};await this.refresh();}));}
   this.updateDeletionTimers();

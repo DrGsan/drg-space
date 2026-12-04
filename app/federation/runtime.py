@@ -248,7 +248,10 @@ class FederationRuntime:
             self.delivery_lease=try_file_lock(self.main.DATA,'federation-delivery.lock')
         if self.delivery_lease:
             from .revocations import deliver
-            if deliver(self.service):return 5
+            from .task_list_notices import deliver as deliver_list_notices
+            revocations = deliver(self.service)
+            invitations = deliver_list_notices(self.service)
+            if revocations or invitations:return 5
         return 30
 
     def stop(self):
