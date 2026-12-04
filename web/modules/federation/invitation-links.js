@@ -64,27 +64,30 @@ export function linkManager(ctx,protectedAction,changed){
 
 export function joinFriendLink(ctx,invitation,protectedAction,changed){
   const dialog=ctx.modal(`<h2>${tHtml('federation:friendLinkJoin')}</h2><p>${esc(invitation.issuer)}</p>
-    <div data-link-preview></div><button class="primary" data-link-next>${tHtml('federation:friendLinkShow')}</button>
+    <div data-link-preview></div><button class="primary" data-link-next>${tHtml('federation:acceptInvitation')}</button>
     <p class="error" role="alert"></p>`);
   const preview=$('[data-link-preview]',dialog),next=$('[data-link-next]',dialog),error=$('.error',dialog);
-  let action='inspect',issuerFingerprint,expectedCode;
-  next.onclick=async()=>{
+  let action='claim',issuerFingerprint,expectedCode,timer,expires=0,finished=false;
+  dialog.addEventListener('close',()=>{finished=true;clearTimeout(timer);},{once:true});
+  async function check(){
+    if(finished||next.disabled)return;
+    clearTimeout(timer);
     next.disabled=true;error.textContent='';
+    let applyApproval=false;
     try{
       const device=await ensureDevice(ctx);
       const result=await ctx.api(route+'/resolve','POST',{...invitation,action,device_id:device.card.device_id});
+      if(finished)return;
       const card=await validateContact(result.issuer),fingerprint=await contactFingerprint(card);
       if(issuerFingerprint&&fingerprint!==issuerFingerprint)throw new Error(tText('federation:theServerKeyOrCertificateHasChangedVerify'));
-      issuerFingerprint=fingerprint;
       if(expectedCode&&result.code!==expectedCode)throw new Error(tText('federation:linkConfirmationMismatch'));
-      if(action==='inspect'){
-        preview.innerHTML=`<p><strong>${esc(card.profile?.display_name||card.profile?.login||card.actor.actor_id)}</strong> · ${esc(card.server.origin)}</p>`;
-        action='claim';next.textContent=tText('federation:acceptInvitation');
-      }else if(!result.approved){
-        expectedCode=result.code;
-        preview.innerHTML=`<p class="hint">${tHtml('federation:shareFriendCode')}</p><code class="federation-fingerprint">${esc(result.code)}</code>`;
-        action='receipt';next.textContent=tText('federation:checkFriendApproval');
+      issuerFingerprint=fingerprint;expectedCode=result.code;expires=result.expires;
+      action='receipt';next.textContent=tText('federation:checkFriendApproval');
+      if(!result.approved){
+        preview.innerHTML=`<p><strong>${esc(card.profile?.display_name||card.profile?.login||card.actor.actor_id)}</strong> · ${esc(card.server.origin)}</p>
+          <p class="hint">${tHtml('federation:shareFriendCode')}</p><code class="federation-fingerprint">${esc(result.code)}</code>`;
       }else{
+        applyApproval=true;
         const link_id=await friendLinkId(invitation.token);
         await protectedAction(ctx,()=>addContact(ctx,card));
         await operate(ctx,card.server.server_id,card.actor.actor_id,'accept_link',{link_id},{eventId:link_id.slice(0,32)});
@@ -93,7 +96,13 @@ export function joinFriendLink(ctx,invitation,protectedAction,changed){
         await changed();
         ctx.toast(tText('federation:inFriends'));
       }
-    }catch(problem){error.textContent=problem.message;}
-    finally{next.disabled=false;}
-  };
+    }catch(problem){
+      if(!finished)error.textContent=problem.message;
+      if([400,401,403,410,422].includes(problem.status))expires=0;
+    }finally{
+      next.disabled=false;
+      if(!finished&&!applyApproval&&expires*1000>Date.now())timer=setTimeout(check,15000);
+    }
+  }
+  next.onclick=check;
 }
