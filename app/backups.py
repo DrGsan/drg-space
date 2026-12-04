@@ -119,6 +119,7 @@ class Backups:
             target.execute('DELETE FROM app_settings WHERE key LIKE ?',('livekit:room:%',))
             for table in ('federation_upload_chunks','federation_uploads','federation_challenges','federation_replay','federation_events','federation_revocations'):
                 target.execute('DELETE FROM '+table)
+            target.execute('DELETE FROM federation_messages WHERE delivered=0')
             from app.federation.calls import reset_federated_calls_after_restore
             reset_federated_calls_after_restore(target,self.now())
             target.execute("DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ? OR key=?",('passkey:challenge:%','admin-access:%',MISSING_KEY))
@@ -218,8 +219,17 @@ class Backups:
 
     def validate_database(self,directory,metadata):
         with self.db() as c:fingerprint=schema(c)
-        from app.database import TRACKER_LEGACY_SCHEMA_HASH
-        if metadata.get('schema') not in (fingerprint,TRACKER_LEGACY_SCHEMA_HASH):raise BackupError('Схема копии не совпадает с этой версией проекта. Миграции не поддерживаются.')
+        from app.database import PRE_FEDERATED_MESSAGES_SCHEMA_HASH, TRACKER_LEGACY_SCHEMA_HASH
+        if metadata.get('schema') not in (fingerprint,TRACKER_LEGACY_SCHEMA_HASH,PRE_FEDERATED_MESSAGES_SCHEMA_HASH):
+            raise BackupError('Схема копии не совпадает с этой версией проекта. Миграции не поддерживаются.')
+        if metadata['schema'] == PRE_FEDERATED_MESSAGES_SCHEMA_HASH:
+            from app.federation.schema import FEDERATED_MESSAGES_SCHEMA
+            with self.snapshot_database(directory, write=True) as previous:
+                if schema(previous) != PRE_FEDERATED_MESSAGES_SCHEMA_HASH:
+                    raise BackupError('База копии повреждена или имеет другую схему.')
+                for statement in FEDERATED_MESSAGES_SCHEMA.split(';'):
+                    if statement.strip():
+                        previous.execute(statement)
         snapshot=self.snapshot_database(directory);source=snapshot.__enter__()
         try:
             source.row_factory=sqlite3.Row

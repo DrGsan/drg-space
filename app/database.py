@@ -53,6 +53,7 @@ PROTECTED = {
     'federation_upload_chunks': {'payload'},
     'federation_events': {'result'},
     'federation_calls': {'payload'},
+    'federation_messages': {'body'},
     'federation_call_links': {'payload'},
     'guest_call_rooms': {'payload'},
     'guest_call_participants': {'payload'},
@@ -106,6 +107,8 @@ def portable_connection():
 with portable_connection() as _schema:
     SCHEMA_ROWS = [tuple(r) for r in _schema.execute("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")]
     SCHEMA_HASH = hashlib.sha256(json.dumps(SCHEMA_ROWS).encode()).hexdigest()
+    PRE_FEDERATED_MESSAGES_SCHEMA_HASH = hashlib.sha256(json.dumps(
+        [row for row in SCHEMA_ROWS if row[2] != 'federation_messages']).encode()).hexdigest()
     # The only legacy archive difference is the expanded tracker status CHECK.
     TRACKER_LEGACY_SCHEMA_HASH = hashlib.sha256(json.dumps([tuple(value.replace("status IN ('todo','work','review','done','cancelled')","status IN ('todo','work','review','done')") if isinstance(value,str) else value for value in row) for row in SCHEMA_ROWS]).encode()).hexdigest()
     COLUMNS = {r[0]: [dict(c) for c in _schema.execute('PRAGMA table_info(' + r[0] + ')')]
@@ -275,7 +278,7 @@ class Connection:
         if upper == 'PRAGMA FOREIGN_KEY_CHECK':
             self.raw.execute('SET CONSTRAINTS ALL IMMEDIATE')
             # Explicit IDs from a portable restore must advance the chat sequence.
-            for table in ('messages','notifications'):
+            for table in ('messages','notifications','federation_messages'):
                 self.raw.execute(f"SELECT setval(pg_get_serial_sequence('{table}','id'), COALESCE(MAX(id),1), MAX(id) IS NOT NULL) FROM {table}")
             return Cursor(self, rows=[])
         if upper.startswith('PRAGMA'): raise StorageError('Unsupported engine-specific operation.')

@@ -264,9 +264,12 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
                 item.update(unread=counts[sid],favorite=sid in preferences['favorites'],pinned=sid in preferences['pinned'])
                 if item.get('deletion'):item['last_message']=None;item['unread']=0;counts[sid]=0
                 items.append(item)
+            from app.federation.messages import catalog as federation_chat_catalog
+            federation_enabled=c.execute("SELECT value FROM federation_metadata WHERE key='enabled'").fetchone()
+            federated=federation_chat_catalog(c,uid,stamp) if federation_enabled and federation_enabled[0]=='true' else []
         items.sort(key=lambda item:(not item['pinned'],-(item['last_message']['created'] if item['last_message'] else item['created']),-(item['last_message']['id'] if item['last_message'] else 0),item['id']))
         # Loading ordinary conversations must never wait for the external archive.
-        return {'items':items,'unread':sum(counts.values())}
+        return {'items':items,'unread':sum(counts.values())+sum(room['unread'] for room in federated),'federated':federated}
     @router.get('/api/chat/unread')
     def unread(request:Request):
         s=guards('chat')(request);uid=s['user_id'];stamp=now()

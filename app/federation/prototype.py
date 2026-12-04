@@ -21,6 +21,7 @@ from .identity import FederationError, ServerDescriptor
 from .protocol import (DISCOVERY_PATH, MAX_BODY_BYTES, sign_response, verify_request)
 from .state import PrototypeState
 from .transport import PeerTransport
+from . import messages as federated_messages
 
 CHALLENGE_PATH = '/_drg/federation/v1/challenge'
 OPERATION_PATH = '/_drg/federation/v1/operation'
@@ -364,6 +365,9 @@ class FederationPrototype:
                 peer = self.peer(connection, data['peer_id'])
                 self.local_device(connection, uid, data['device_id'])
                 self.contact(connection, uid, peer.server_id, data['target_actor_id'])
+                if data['operation'] == federated_messages.SEND and getattr(self.state,'canonical',False):
+                    federated_messages.validate_payload(data['payload'])
+                    federated_messages.authorize(self, connection, uid, peer.server_id, data['target_actor_id'])
             nonce = self.transport.post(peer, CHALLENGE_PATH, {}, int(time.time()))['nonce']
             intent = Intent(actor_server_id=self.identity.descriptor.server_id, actor_id=uid,
                             device_id=data['device_id'], target_actor_id=data['target_actor_id'], nonce=nonce,
@@ -391,6 +395,8 @@ class FederationPrototype:
                     raise FederationError('invitation_state')
                 if intent.operation not in ('invite','accept') and contact['status'] != 'accepted':
                     raise FederationError('friendship_required')
+                if intent.operation == federated_messages.SEND:
+                    federated_messages.persist(self, connection, peer.server_id, intent, incoming=False)
                 if intent.operation == 'call_invite' and self.calls:
                     self.calls.reserve_outgoing(connection,uid,card,peer,intent.target_actor_id,intent.payload,int(time.time()))
             try:
@@ -401,6 +407,9 @@ class FederationPrototype:
                         self.calls.outgoing_failed(connection,uid,card,intent.payload['id'],int(time.time()),
                                                    definitive=getattr(error,'status_code',503) in (400,401,403,404,409,410,422))
                 raise
+            if intent.operation == federated_messages.SEND:
+                with self.state.transaction() as connection:
+                    federated_messages.delivered(self, connection, peer.server_id, intent)
             if intent.operation in ('invite', 'accept'):
                 with self.state.transaction() as connection:
                     # Never revive a contact revoked while the network was in flight.
@@ -438,6 +447,8 @@ class FederationPrototype:
                 elif getattr(self.state,'canonical',False) and intent.operation.startswith('database_'):
                     from .databases import authorize
                     authorize(self,connection,peer,intent)
+                elif intent.operation == federated_messages.SEND:
+                    federated_messages.authorize(self, connection, intent.target_actor_id, peer.server_id, intent.actor_id)
                 elif getattr(self.state,'canonical',False) and intent.operation not in ('invite','accept','catalog') and not intent.operation.startswith('call_'):
                     from .notes import effective_grant
                     note_id = intent.payload.get('parent_id') if intent.operation=='create' else intent.payload.get('note_id')
@@ -472,6 +483,8 @@ class FederationPrototype:
                         raise FederationError('event_capacity')
                     if intent.operation in ('invite', 'accept'):
                         result = self.friendship(connection, contact, intent, peer.server_id)
+                    elif intent.operation == federated_messages.SEND:
+                        result = federated_messages.persist(self, connection, peer.server_id, intent, incoming=True)
                     elif intent.operation.startswith('call_'):
                         if not self.calls: raise FederationError('calls_unavailable')
                         result = self.calls.remote_operation(connection,peer,intent,int(time.time()),
@@ -548,6 +561,9 @@ class FederationPrototype:
         if intent.operation.startswith('call_'):
             from .calls import validate_call_payload
             validate_call_payload(intent.operation,intent.payload)
+            return
+        if intent.operation == federated_messages.SEND and getattr(self.state,'canonical',False):
+            federated_messages.validate_payload(intent.payload)
             return
         fields = {'invite': (), 'accept': ('invitation',), 'read': ('note_id', 'revision'),
                   'update': ('note_id', 'revision', 'epoch', 'update'), 'catalog':(),

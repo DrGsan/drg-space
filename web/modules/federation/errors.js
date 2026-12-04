@@ -1,5 +1,8 @@
 import {tText} from "../../core/i18n.js";
 const messages={
+  federated_messages_disabled:tText("federation:federatedMessagesDisabled"),
+  federated_message_invalid:tText("federation:federatedMessageInvalid"),
+  federated_message_conflict:tText("federation:federatedMessageConflict"),
   federation_disabled:tText("federation:communicationWithOtherServersHasBeenDisabledBy"),
   transport_not_configured:tText("federation:theWebsiteOwnerHasNotYetConfiguredA"),
   configure_https_and_encryption_first:tText("federation:firstConfigureHttpsAndDataEncryptionOnThe"),

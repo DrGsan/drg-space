@@ -208,3 +208,22 @@ def test_cancelled_restore_worker_keeps_exclusion_until_disk_work_finishes():
         with pytest.raises(asyncio.CancelledError):await task
         assert not gate.exclusive_pending
     asyncio.run(run())
+
+
+def test_restore_pre_federated_messages_archive_keeps_notes_and_starts_empty():
+    from app.database import PRE_FEDERATED_MESSAGES_SCHEMA_HASH
+
+    client,_,_=owner()
+    page=client.post('/api/notes',json={'title':'Shared release baseline'}).json()
+    body=backup(client)
+    service=Backups(m.db,m.DATA,m.cipher,base64.urlsafe_b64encode(hashlib.sha256(m.APP_SECRET.encode()).digest()).decode(),m.now)
+    with service.temp() as stage:
+        metadata=service.prepare(body,BACKUP_PASSWORD,stage)
+        with service.snapshot_database(stage,write=True) as previous:
+            previous.execute('DROP TABLE federation_messages')
+        previous_metadata=metadata | {'schema':PRE_FEDERATED_MESSAGES_SCHEMA_HASH}
+        service.validate_database(stage,previous_metadata)
+        assert service.restore(stage,previous_metadata)=='owner'
+    with m.db() as restored:
+        assert restored.execute('SELECT title FROM notes WHERE id=?',(page['id'],)).fetchone()[0]=='Shared release baseline'
+        assert restored.execute('SELECT COUNT(*) FROM federation_messages').fetchone()[0]==0

@@ -15,6 +15,8 @@ def install_routes(service):
     from .prototype import Intent
     from .revocations import install as install_revocations
     install_revocations(service)
+    from .messages import install as install_messages
+    install_messages(service)
     router = service.router
 
     @router.get('/api/federation/contact-card')

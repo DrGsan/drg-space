@@ -222,5 +222,12 @@
   "readOnly2": "Read only",
   "firstAddYourFriendFromAnotherServerIn": "First, add your friend from another server in the 'People and Groups' section.",
   "accessRevoked": "Access revoked.",
-  "permissionsSaved": "Permissions saved."
+  "permissionsSaved": "Permissions saved.",
+  "olderFederatedMessages": "Earlier messages",
+  "retryFederatedMessage": "Retry delivery",
+  "sendFederatedMessage": "Send message",
+  "writeFederatedMessage": "Write",
+  "federatedMessagesDisabled": "The Messages section is disabled.",
+  "federatedMessageInvalid": "Enter a message of up to 4,000 characters.",
+  "federatedMessageConflict": "This message already exists or has expired."
 }
