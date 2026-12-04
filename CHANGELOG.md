@@ -2,6 +2,14 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.5.0] — 2026-12-04 — Friends and messages between servers
+
+- Share a one-hour invitation link to add a friend on another Space server.
+- Find friends on connected servers by their full address, such as @alex@space.example. People choose whether they can be found this way.
+- A private text conversation appears in Messages after both people connect. Each server keeps its own copy of the conversation history.
+
+- **Installation:** Apply the federation message schema update before restarting an existing installation. Use the same Compose settings and data volumes.
+
 ## [5.4.8] — 2026-12-03 — Notes assistant access in account details
 
 - Administrators can turn the Notes assistant on or off from an account’s details. Existing access is preserved, and new accounts start with access off.

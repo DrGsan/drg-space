@@ -19,6 +19,7 @@ from sqlglot import exp
 from sqlglot.tokens import TokenType
 
 from app.data_crypto import DataCipher, StorageError
+from app.federation.schema import FEDERATED_MESSAGES_SCHEMA
 from app.schema import SCHEMA
 
 
@@ -493,11 +494,13 @@ class Database:
                 except Exception:raw.close()
                 raise
 
-    def initialize(self, create=True):
+    def initialize(self, create=True, *, upgrade_federated_messages=False):
         marker=self._root_marker()
         raw = self._connect()
         try:
             if self.kind == 'sqlite':
+                if upgrade_federated_messages:
+                    raw.execute('BEGIN IMMEDIATE')
                 existing = {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
             else:
                 raw.execute('SELECT pg_advisory_xact_lock(712941583)')
@@ -508,13 +511,27 @@ class Database:
                 existing = {r[0] for r in raw.execute("SELECT tablename FROM pg_tables WHERE schemaname=%s", (self.schema,))}
             if existing and 'storage_metadata' not in existing:
                 raise StorageError('Existing database has no current storage format marker. Preserve existing data and prepare a tested deployment migration; automatic conversion is disabled.')
-            if not existing and not create:raise StorageError('Initialized database not found.')
+            if not existing and (not create or upgrade_federated_messages):
+                raise StorageError('Initialized database not found.')
             if existing:
                 saved = dict(raw.execute('SELECT key,value FROM storage_metadata').fetchall())
-                if saved.get('schema') != SCHEMA_HASH or saved.get('encrypted') != str(self.cipher.enabled):
+                upgrade = upgrade_federated_messages and saved.get('schema') == PRE_FEDERATED_MESSAGES_SCHEMA_HASH
+                if (saved.get('schema') != SCHEMA_HASH and not upgrade) or saved.get('encrypted') != str(self.cipher.enabled):
                     raise StorageError('Storage schema or encryption mode differs. Preserve existing data; verify configuration and apply a tested deployment migration when required. Automatic conversion is disabled.')
                 if self.cipher.enabled and self.cipher.decode(saved.get('check'), 'storage-check') != 'drg-storage-v1':
                     raise StorageError('Storage key does not match this database.')
+                payload = self._bind_root(raw, saved, marker)
+                if upgrade:
+                    if 'federation_messages' in existing or 'federation_contacts' not in existing:
+                        raise StorageError('The database does not match the pre-federation-messages schema.')
+                    if self.kind == 'sqlite':
+                        statements = filter(str.strip, FEDERATED_MESSAGES_SCHEMA.split(';'))
+                    else:
+                        statements = postgres_schema(self.cipher, FEDERATED_MESSAGES_SCHEMA, existing)
+                    for statement in statements:
+                        raw.execute(statement)
+                    placeholder = '?' if self.kind == 'sqlite' else '%s'
+                    raw.execute('UPDATE storage_metadata SET value=' + placeholder + " WHERE key='schema'", (SCHEMA_HASH,))
             else:
                 if self.kind == 'sqlite': raw.executescript(SCHEMA)
                 else:
@@ -524,7 +541,7 @@ class Database:
                 saved={'schema': SCHEMA_HASH, 'encrypted': str(self.cipher.enabled), 'storage_id':secrets.token_hex(16),'check': self.cipher.encode('drg-storage-v1', 'storage-check')}
                 for key, value in saved.items():
                     raw.execute('INSERT INTO storage_metadata VALUES(' + placeholder + ',' + placeholder + ')', (key, value))
-            payload=self._bind_root(raw,saved,marker)
+                payload = self._bind_root(raw, saved, marker)
             self.storage_id=saved['storage_id']
             raw.commit()
             self._persist_root(payload)
@@ -550,18 +567,19 @@ class Database:
             return connection.raw.execute("SELECT COALESCE(SUM(pg_total_relation_size(c.oid)),0) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relkind='r'", (self.schema,)).fetchone()[0]
 
 
-def postgres_schema(cipher):
+def postgres_schema(cipher, schema=SCHEMA, existing_tables=()):
     """Topological table order; all foreign keys can be deferred on bulk restore."""
     tables, indices = {}, []
-    for tree in sqlglot.parse(SCHEMA, read='sqlite'):
+    for tree in sqlglot.parse(schema, read='sqlite'):
         if not isinstance(tree, exp.Create): continue
         if tree.args['kind'] == 'TABLE': tables[tree.this.this.name] = tree
         else: indices.append(tree)
-    ordered, remaining = [], dict(tables)
+    ordered, remaining, available = [], dict(tables), set(existing_tables)
     while remaining:
-        ready = [name for name, tree in remaining.items() if {r.this.this.name for r in tree.find_all(exp.Reference)} - {name} <= set(ordered)]
+        ready = [name for name, tree in remaining.items() if {r.this.this.name for r in tree.find_all(exp.Reference)} - {name} <= available]
         if not ready: raise StorageError('Schema contains an unsupported foreign-key cycle.')
         for name in ready: ordered.append(name); remaining.pop(name)
+        available.update(ready)
     for name in ordered:
         tree = tables[name]
         for dtype in tree.find_all(exp.DataType):

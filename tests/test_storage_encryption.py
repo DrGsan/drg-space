@@ -15,7 +15,7 @@ from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 
 from app.backups import Backups
-from app.database import Database, PROTECTED
+from app.database import Database, PRE_FEDERATED_MESSAGES_SCHEMA_HASH, PROTECTED, SCHEMA_HASH
 from app.data_crypto import DataCipher, MediaStore, StorageError
 from app.personal_data import PersonalData
 
@@ -41,6 +41,46 @@ def databases(tmp_path):
             from psycopg import sql
             with psycopg.connect(backend.url) as connection:
                 connection.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(backend.schema)))
+
+
+@pytest.mark.parametrize('engine', ['sqlite', 'postgres'])
+def test_federated_messages_upgrade_preserves_existing_database(databases, engine, monkeypatch):
+    backend = databases(engine)
+    seed(backend)
+    original_id = backend.storage_id
+    marker = (backend.root / '.storage-format.json').read_bytes()
+    with backend.connection() as c:
+        c.execute('DROP TABLE federation_messages')
+        c.execute("UPDATE storage_metadata SET value=? WHERE key='schema'", (PRE_FEDERATED_MESSAGES_SCHEMA_HASH,))
+
+    with pytest.raises(StorageError, match='Storage schema'):
+        backend.initialize(create=False)
+
+    if engine == 'postgres':
+        from app.database import postgres_schema
+        from psycopg.errors import SyntaxError as PostgresSyntaxError
+
+        def broken_schema(*args):
+            yield next(postgres_schema(*args))
+            yield 'CREATE NOT A VALID STATEMENT'
+
+        with monkeypatch.context() as override:
+            override.setattr('app.database.postgres_schema', broken_schema)
+            with pytest.raises(PostgresSyntaxError):
+                backend.initialize(create=False, upgrade_federated_messages=True)
+        with backend.connection() as c:
+            assert c.execute("SELECT value FROM storage_metadata WHERE key='schema'").fetchone()[0] == PRE_FEDERATED_MESSAGES_SCHEMA_HASH
+            assert c.execute("SELECT 1 FROM pg_tables WHERE schemaname=? AND tablename='federation_messages'", (backend.schema,)).fetchone() is None
+
+    backend.initialize(create=False, upgrade_federated_messages=True)
+    backend.initialize(create=False, upgrade_federated_messages=True)
+    backend.initialize(create=False)
+    with backend.connection() as c:
+        assert c.execute("SELECT value FROM storage_metadata WHERE key='schema'").fetchone()[0] == SCHEMA_HASH
+        assert c.execute('SELECT COUNT(*) FROM federation_messages').fetchone()[0] == 0
+        assert c.execute('SELECT body FROM notes').fetchone()[0] == 'PRIVATE_BODY_MARKER / личный текст'
+    assert backend.storage_id == original_id
+    assert (backend.root / '.storage-format.json').read_bytes() == marker
 
 
 def seed(backend):

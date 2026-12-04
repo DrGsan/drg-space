@@ -1,5 +1,25 @@
 # Updating DrG Space
 
+## 5.5.0
+
+Existing 5.4.8 installations need an additive database update for federated text messages. Keep the current database, data directory, encryption key, and Compose files. There are no new environment variables. Build the image first, stop Space, and apply the update before starting the new version. Run each command successfully before proceeding, using the same Compose options you normally use for the app.
+
+```sh
+docker compose build app
+docker compose stop app
+docker compose run --rm --no-deps --entrypoint python app -c '
+import os
+from app.database import Database
+from app.storage import StorageGate
+db = Database(os.environ["DATA_DIR"])
+with StorageGate(db.root).exclusive_sync():
+    db.initialize(create=False, upgrade_federated_messages=True)
+'
+docker compose up -d --no-deps --no-build app
+```
+
+Fresh installations create the table automatically. Both servers need 5.5.0 for address lookup and personal text messages. Each server stores its own message history. Transport uses mutual TLS, and the server can read the message to store and display it.
+
 ## 5.4.8
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as your current installation. The existing database and Notes assistant access settings are compatible. No migration or configuration changes are required.
