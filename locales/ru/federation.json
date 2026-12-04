@@ -1,4 +1,5 @@
 {
+  "externalFriend": "Внешний друг",
   "invalidProtectedData": "Некорректные защищённые данные.",
   "nonNumericValueInProtectedRequest": "Нечисловое значение в защищённом запросе.",
   "unsupportedProtectedRequestData": "Неподдерживаемые данные защищённого запроса.",

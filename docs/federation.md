@@ -11,3 +11,7 @@ Do not expose an unconfigured endpoint or trust arbitrary certificate headers. V
 Shared notes use the regular block editor and permissions. File transfers and invitations are bounded and authenticated. Federated personal calls use the private WebRTC/TURN transport; group invitation rooms use LiveKit. See voice-calls.md for transport requirements.
 
 Keep federation identities, private keys and working data with the existing volume. Do not copy another installation's identity into a new independent server. Backups are governed by the same schema/key compatibility requirements as the rest of the application.
+
+## Reminder lists
+
+Use the list's existing participant form to invite a local friend or an external friend. The recipient accepts the invitation before reading the contents. The list and reminders are stored on the owner’s server, and accepted participants can add, edit, complete, reorder and delete reminders in the list. The owner manages the list and can revoke access. Each request checks current friendship, the exact list and the invitation used to join it.

@@ -48,6 +48,8 @@ def destroy(c,uid,stamp,fail):
     c.execute('DELETE FROM app_settings WHERE key LIKE ?',(FEDERATED_CHAT_PREFERENCES+uid+':%',))
     from app.federation.reminders import PREFIX as FEDERATED_REMINDERS
     c.execute('DELETE FROM app_settings WHERE key LIKE ?',(FEDERATED_REMINDERS+uid+':%',))
+    from app.federation.task_lists import PREFIX as FEDERATED_TASK_LISTS
+    c.execute('DELETE FROM app_settings WHERE key LIKE ?',(FEDERATED_TASK_LISTS+uid+':%',))
     from app.workspace_lifecycle import transfer_shared_notes,destroy as destroy_space
     transfer_shared_notes(c,uid,fail,stamp)
     for table in ('shares','file_shares'):

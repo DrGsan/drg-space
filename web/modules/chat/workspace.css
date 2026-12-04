@@ -1714,3 +1714,5 @@ html.chat-viewport .chat-shell {
 html.chat-viewport .chat-shell .chat-compose {
   padding-bottom: calc(15px + var(--chat-safe-bottom, 0px));
 }
+
+.chat-room-external{flex:none;font-size:10px;font-weight:400;color:var(--muted)}

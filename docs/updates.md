@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.7.1-rc.1
+
+Rebuild Space with the existing Compose files, environment and volumes. The 5.7.0 schema is compatible. Both installations need this version to share a reminder list. Earlier accepted reminders remain in their recipient's personal list. The legacy single-reminder offer endpoints are retired.
+
 ## 5.6.0
 
 Run `docker compose up -d --build --no-deps app` with the same Compose files and environment as the existing installation. The schema and data directory from 5.5.0 are compatible.

@@ -4,6 +4,7 @@ import {personAvatar} from '../../core/people.js';
 import {$,esc,formBind} from '../../core/ui.js';
 import {chatIcon} from '../chat/icons.js';
 import {federationAvatar} from './avatars.js';
+import {externalLabel} from './labels.js';
 
 const button=(icon,label,attributes,extra='')=>`<button class="chat-icon-button ${extra}" type="button" aria-label="${esc(label)}" title="${esc(label)}" ${attributes}>${chatIcon(icon)}</button>`;
 const action=(icon,label,key)=>`<button type="button" role="menuitem" data-federation-action="${key}">${chatIcon(icon)}${esc(label)}</button>`;
@@ -14,7 +15,7 @@ export function chatHeader(room){
   return `<header class="chat-header">
     ${button('back',tText('chat:toChatList'),'data-federation-back','chat-back')}
     <button class="chat-header-identity" type="button" data-federation-info>
-      ${federationAvatar(room,room.name)}<span><h2>${esc(room.name)}</h2><small>${esc(room.origin)}</small></span>
+      ${federationAvatar(room,room.name)}<span><h2>${esc(room.name)}</h2><small>${esc(externalLabel(room))}</small></span>
     </button>
     <div class="chat-header-actions">
       ${button('search',tText('chat:searchInConversation'),'data-federation-search-toggle aria-expanded="false"')}
@@ -58,7 +59,7 @@ export function bindChatControls(host,ctx,room,{update,clear,search,stopSearch})
     const dialog=ctx.modal(`<h2>${esc(room.name)}</h2><div class="chat-info-members">
       <div>${personAvatar({id:me.id,login:me.login,display_name:name,avatar_url:avatar})}<span><strong>${esc(name)}</strong>
         ${me.login?`<small>@${esc(me.login)}</small>`:''}</span></div>
-      <div>${federationAvatar(room,room.name)}<span><strong>${esc(room.name)}</strong><small>${esc(login||'')}</small></span>
+      <div>${federationAvatar(room,room.name)}<span><strong>${esc(room.name)}</strong><small>${esc(login||'')}</small><small>${esc(externalLabel(room))}</small></span>
         <button type="button" class="text-link" data-federation-nickname>${tHtml('common:personalName')}</button></div>
     </div><p class="hint">${tHtml('federation:retentionLocalHelp')}</p>`);
     $('[data-federation-nickname]',dialog).onclick=()=>{
