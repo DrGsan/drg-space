@@ -234,9 +234,10 @@ class FederationRuntime:
         from .revocations import REVOCATION_PATH
         from .directory import PATH as DIRECTORY_PATH
         from .avatars import PATH as AVATAR_PATH
+        from .reminders import PATH as REMINDER_PATH
         path, method = environ.get('PATH_INFO'), environ.get('REQUEST_METHOD')
         if not ((path == DISCOVERY_PATH and method == 'GET') or
-                (path in (CHALLENGE_PATH,OPERATION_PATH,REVOCATION_PATH,DIRECTORY_PATH,AVATAR_PATH) and method == 'POST')):
+                (path in (CHALLENGE_PATH,OPERATION_PATH,REVOCATION_PATH,DIRECTORY_PATH,AVATAR_PATH,REMINDER_PATH) and method == 'POST')):
             start_response('404 Not Found',[('Content-Type','application/json'),('Cache-Control','no-store')])
             return [b'{"error":"not_found"}']
         return self.main.app(environ,start_response)
@@ -247,7 +248,10 @@ class FederationRuntime:
             self.delivery_lease=try_file_lock(self.main.DATA,'federation-delivery.lock')
         if self.delivery_lease:
             from .revocations import deliver
-            if deliver(self.service):return 5
+            from .reminders import deliver as deliver_reminders
+            revocations = deliver(self.service)
+            reminders = deliver_reminders(self.service)
+            if revocations or reminders:return 5
         return 30
 
     def stop(self):

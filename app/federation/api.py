@@ -130,6 +130,8 @@ def install_routes(service):
     install_directory(service, package_for, parse_package, store_contact)
     from .avatars import install as install_avatars
     install_avatars(service)
+    from .reminders import install as install_reminders
+    install_reminders(service)
 
     @router.get('/api/federation/grants')
     def grants():

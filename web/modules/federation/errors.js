@@ -1,5 +1,9 @@
 import {tText} from "../../core/i18n.js";
 const messages={
+  reminder_offer_unavailable:tText("tasks:federationReminderExpired"),
+  reminder_offer_changed:tText("tasks:federationReminderChanged"),
+  reminder_offer_limit:tText("tasks:federationReminderLimit"),
+  reminder_copy_limit:tText("tasks:federationReminderCopyLimit"),
   directory_address_invalid:tText("federation:directoryAddressInvalid"),
   directory_person_unavailable:tText("federation:directoryPersonUnavailable"),
   directory_server_unavailable:tText("federation:directoryPeerUnavailable"),

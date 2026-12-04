@@ -80,6 +80,8 @@ def purge_trash(c, stamp):
 def purge_service_records(c,stamp):
     from app.federation.directory import purge as purge_federation_requests
     purge_federation_requests(c,stamp)
+    from app.federation.reminders import purge as purge_federated_reminders
+    purge_federated_reminders(c,stamp)
     from app.tracker_lifecycle import purge as purge_tracker_projects
     purge_tracker_projects(c,stamp)
     from app.tracker_issue_lifecycle import purge as purge_tracker_issues

@@ -75,6 +75,8 @@ def reset_after_restore(c, now):
     c.execute('UPDATE federation_grants SET active=0,revision=revision+1')
     from .directory import PENDING
     c.execute('DELETE FROM app_settings WHERE key LIKE ?', (PENDING+'%',))
+    from .reminders import clear_pending
+    clear_pending(c)
     for table in ('federation_replay','federation_challenges','federation_events','federation_upload_chunks','federation_uploads','federation_revocations'):
         c.execute('DELETE FROM '+table)
     from .calls import reset_federated_calls_after_restore
