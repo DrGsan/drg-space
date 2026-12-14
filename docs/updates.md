@@ -1,8 +1,8 @@
 # Updating DrG Space
 
-## 5.7.2-rc.2
+## 5.7.2
 
-This preview builds on 5.7.0. Rebuild the app with your existing configuration using `docker compose up -d --build --no-deps app`. No schema changes, data migrations or edits to `.env` are required. Reload open browser tabs to use the smaller startup bundle, updated file sorting and faster reminder lists.
+Rebuild the app with your existing configuration using `docker compose up -d --build --no-deps app`. No schema changes, data migrations or edits to `.env` are required. Reload open browser tabs to use the smaller startup bundle, updated file sorting and faster reminder lists.
 
 ## 5.6.0
 
