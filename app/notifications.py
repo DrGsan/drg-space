@@ -83,7 +83,12 @@ def mark_chat_read(c, uid, sid, through, stamp):
     candidates = {}
     for row in c.execute("SELECT id,payload FROM notifications WHERE user_id=? AND kind='message' "
                          "AND read=0 AND created>?",(uid,stamp-RETENTION)):
-        payload = json.loads(row['payload'])
+        raw = row['payload']
+        # A plain JSON string must contain the room ID verbatim. Escapes can
+        # spell the same ID differently, and preview text alone is never proof.
+        if sid not in raw and '\\' not in raw:
+            continue
+        payload = json.loads(raw)
         if not isinstance(payload,dict) or payload.get('space_id')!=sid:
             continue
         mid = payload.get('message_id')
@@ -106,17 +111,41 @@ class InboxView:
         self.members=members if members is not None else {r[0] for r in c.execute('SELECT space_id FROM space_members WHERE user_id=?',(uid,))}
         self.user=c.execute('SELECT role,settings FROM users WHERE id=?',(uid,)).fetchone()
         self.settings=json.loads(self.user['settings']) if self.user else {}
-        self.messages={};self.pending={};self.notes={};self.actors={}
+        self.messages={};self.pending={};self.notes={}
         self.next_expiry=stamp+30
 
-    def prime(self,rows):
+    def permitted_rows(self,rows):
+        """Parse each payload once. Only look up rooms the viewer belongs to."""
         from app.chat_storage import cutoff
-        ids={json.loads(r['payload']).get('message_id') for r in rows if r['kind']=='message'}
-        ids={mid for mid in ids if type(mid) is int and mid not in self.messages}
-        for mid in ids:self.messages[mid]=None
-        for r in live_messages(self.c,ids,self.stamp):
-            self.messages[r['id']]=dict(r)
-            if r['created']<=cutoff(self.stamp+CACHE_SECONDS):self.next_expiry=min(self.next_expiry,self.stamp+1)
+        from app.workspace_lifecycle import DELETE_PREFIX
+        decoded=[]
+        rooms=set()
+        for row in rows:
+            data=json.loads(row['payload'])
+            if row['kind'] in ('message','call'):
+                sid=data.get('space_id')
+                if sid not in self.members:continue
+                if sid not in self.pending:rooms.add(sid)
+            decoded.append((row,data))
+        for batch in batched(rooms,256):
+            keys=tuple(DELETE_PREFIX+sid for sid in batch)
+            marks=','.join('?' for _ in keys)
+            self.pending.update(dict.fromkeys(batch))
+            for key,value in self.c.execute('SELECT key,value FROM app_settings WHERE key IN ('+marks+')',keys):
+                self.pending[key[len(DELETE_PREFIX):]]=json.loads(value)
+        ids=set()
+        for row,data in decoded:
+            if row['kind']!='message' or self.pending[data['space_id']]:continue
+            mid=data.get('message_id')
+            if type(mid) is int and mid not in self.messages:ids.add(mid)
+        if ids:
+            self.messages.update(dict.fromkeys(ids))
+            near_cutoff=cutoff(self.stamp+CACHE_SECONDS)
+            for message in live_messages(self.c,ids,self.stamp):
+                self.messages[message['id']]=message
+                if message['created']<=near_cutoff:self.next_expiry=min(self.next_expiry,self.stamp+1)
+        for row,data in decoded:
+            if self.permitted(row,data):yield row,data
 
     def permitted(self,row,data):
         c,uid,stamp=self.c,self.uid,self.stamp
@@ -140,16 +169,10 @@ class InboxView:
         if kind=='federation_message':
             from app.federation.messages import notice_message
             if not notice_message(c,uid,data,stamp):return False
-        if kind in ('message','call'):
-            if sid not in self.members:return False
-            if sid not in self.pending:
-                from app.workspace_lifecycle import pending
-                self.pending[sid]=pending(c,sid)
-            if self.pending[sid]:return False
+        if kind in ('message','call') and (sid not in self.members or self.pending[sid]):return False
         if kind=='message':
             mid=data.get('message_id')
             if type(mid) is not int:return False
-            if mid not in self.messages:self.prime([row])
             message=self.messages.get(mid)
             if not message or message['space_id']!=sid:return False
             if message['expires']:self.next_expiry=min(self.next_expiry,message['expires'])
@@ -165,17 +188,19 @@ class InboxView:
         self.next_expiry=min(self.next_expiry,row['created']+RETENTION)
         return True
 
-    def render(self,row):
-        data=json.loads(row['payload'])
-        if not self.permitted(row,data):return None
+    def render_page(self,rows):
+        permitted=list(self.permitted_rows(rows))
+        ids={data['actor_id'] for _,data in permitted if data.get('actor_id')}
+        profiles={profile['id']:profile for profile in actors(self.c,ids,self.stamp)}
+        return [self.render(row,data,profiles) for row,data in permitted]
+
+    def render(self,row,data,profiles):
         item=dict(row);item['payload']=data
         if data.get('preview') and data.get('space_id') and '@' in data['preview']:
             from app.people_names import mention_text,names
             if names(self.settings):data['preview']=mention_text(self.c,self.uid,data['space_id'],data['preview'])
         if data.get('actor_id'):
-            aid=data['actor_id']
-            if aid not in self.actors:self.actors[aid]=actor(self.c,aid,self.stamp)
-            data['actor_profile']=self.actors[aid]
+            data['actor_profile']=profiles[data['actor_id']]
         if row['kind']=='message':
             expiry=self.messages[data['message_id']]['expires']
             if expiry:item['expires']=expiry
@@ -194,26 +219,44 @@ class InboxView:
         return item
 
 
+    def counter_lookup(self):
+        cache=getattr(getattr(self.c,'backend',None),'redis_cache',None)
+        if not cache or self.c.realtime_dirty:return None,None
+        scope=hashlib.sha256(json.dumps([self.settings,self.user['role'] if self.user else None,sorted(self.members)],sort_keys=True).encode()).hexdigest()
+        return cache.lookup('inbox-unread',self.uid,self.stamp,scope=scope)
+
+    def count(self,lookup,rows=(),items=()):
+        ticket,hit=lookup
+        if hit is not None:
+            count,deadline=hit
+            self.next_expiry=min(self.next_expiry,deadline)
+            return count
+        oldest=self.stamp-RETENTION
+        count=sum(not item['read'] and item['created']>oldest for item in items)
+        query='SELECT kind,payload,created FROM notifications WHERE user_id=? AND read=0 AND created>?'
+        args=(self.uid,oldest)
+        if rows:
+            # The page is contiguous in this user's ID order, even when some
+            # rows were hidden. Neither those nor visible rows need decrypting again.
+            bounds=sorted((rows[0]['id'],rows[-1]['id']))
+            query+=' AND (id<? OR id>?)'
+            args+=tuple(bounds)
+        for batch in batched(self.c.execute(query,args),256):
+            count+=sum(1 for _ in self.permitted_rows(batch))
+        if ticket is not None and not self.c.realtime_dirty:
+            self.c.backend.redis_cache.put(ticket,count,self.next_expiry,self.stamp)
+        return count
+
+
 def visible(c,row,uid,members=None,stamp=None):
-    return InboxView(c,uid,stamp if stamp is not None else int(time.time()),members).render(row)
+    view=InboxView(c,uid,stamp if stamp is not None else int(time.time()),members)
+    items=view.render_page([row])
+    return items[0] if items else None
 
 
 def unread_count(c,uid,stamp,members=None,*,view=None):
     view=view or InboxView(c,uid,stamp,members)
-    cache=getattr(getattr(c,'backend',None),'redis_cache',None)
-    ticket=None
-    if cache and not c.realtime_dirty:
-        scope=hashlib.sha256(json.dumps([view.settings,view.user['role'] if view.user else None,sorted(view.members)],sort_keys=True).encode()).hexdigest()
-        ticket,hit=cache.lookup('inbox-unread',uid,stamp,scope=scope)
-        if hit is not None:
-            count,deadline=hit
-            view.next_expiry=min(view.next_expiry,deadline)
-            return count
-    rows=c.execute('SELECT kind,payload,created FROM notifications WHERE user_id=? AND read=0 AND created>?',(uid,stamp-RETENTION)).fetchall()
-    view.prime(rows)
-    count=sum(view.permitted(row,json.loads(row['payload'])) for row in rows)
-    if cache and not c.realtime_dirty:cache.put(ticket,count,view.next_expiry,stamp)
-    return count
+    return view.count(view.counter_lookup())
 
 def foreground_chat_users(c,uids,stamp,coordinator):
     users=set(uids)
@@ -249,10 +292,12 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
             'LEFT JOIN chat_reads r ON r.space_id=m.space_id AND r.user_id=m.user_id WHERE m.user_id=?',(uid,)
         ).fetchall()
         members={row['space_id'] for row in rooms}
+        view=InboxView(c,uid,now(),members)
+        # Take a generation ticket before any page data contributes to a cached count.
+        lookup=view.counter_lookup()
         rows=c.execute('SELECT * FROM notifications WHERE user_id=? AND (? IS NULL OR id>?) AND (? IS NULL OR id<?) ORDER BY id '+('ASC' if after is not None else 'DESC')+' LIMIT 100',(uid,after,after,before,before)).fetchall()
-        view=InboxView(c,uid,now(),members);view.prime(rows)
-        items=[item for row in rows if (item:=view.render(row)) is not None]
-        unread=unread_count(c,uid,view.stamp,members,view=view)
+        items=view.render_page(rows)
+        unread=view.count(lookup,rows,items)
         if after is None and before is not None:
             cursor=c.execute('SELECT COALESCE(MAX(id),0) FROM notifications WHERE user_id=?',(uid,)).fetchone()[0]
         else:

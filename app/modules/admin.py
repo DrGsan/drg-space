@@ -1,7 +1,9 @@
 """Administrator account operations and full encrypted backup/restore."""
 from app.i18n import message as localized_message
 from app.passkeys import clear_passkeys
-from app.account_lifecycle import pending as account_deletion
+from app.account_lifecycle import pending as account_deletion, PREFIX as DELETION_PREFIX
+from app.account_usage import account_usage
+from app.notifications import actors
 import asyncio
 import base64
 import hashlib
@@ -58,47 +60,6 @@ class Friends(AdminProof):
     version:str=Field(pattern=r'^[a-f0-9]{64}$')
     confirm_removals:StrictBool=False
 
-# Useful bytes of account rows; physical SQLite pages/indexes are shared.
-OWNED_TABLES={'authenticators':('user_id','id'),'expense_events':('user_id','id'),'note_favorites':('user_id',None),'password_resets':('user_id',None),'users':('id','id'),'notes':('user_id','id'),'tasks':('user_id','id'),'files':('user_id','id'),'notifications':('user_id','id'),'user_limits':('user_id',None),'media':('user_id','id'),'recovery_codes':('user_id',None),'sessions':('user_id',None),'spaces':('owner_id','id'),'space_members':('user_id',None),'messages':('sender_id','id'),'note_comments':('user_id','id'),'note_permissions':('user_id',None)}
-
-def account_bytes(c,uid,login):
-    result=0
-    for table,(field,_) in OWNED_TABLES.items():
-        rows=c.execute('SELECT * FROM '+table+' WHERE '+field+'=?',(uid,))
-        for row in rows:
-            result+=sum(len(value.encode()) if isinstance(value,str) else len(value) if isinstance(value,bytes) else 8 if value is not None else 0 for value in row)
-    for query,args in [
-        ('SELECT x.* FROM task_lists x WHERE x.owner_id=?',(uid,)),
-        ('SELECT x.* FROM task_details x JOIN tasks t ON t.id=x.task_id WHERE t.user_id=?',(uid,)),
-        ('SELECT x.* FROM task_list_members x JOIN task_lists l ON l.id=x.list_id WHERE l.owner_id=?',(uid,)),
-        ('SELECT x.* FROM expense_entries x JOIN expense_events e ON e.id=x.event_id WHERE e.user_id=?',(uid,)),
-        ('SELECT x.* FROM expense_shares x JOIN expense_events e ON e.id=x.event_id WHERE e.user_id=?',(uid,)),
-        ('SELECT r.* FROM note_revisions r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT s.* FROM shares s JOIN notes n ON n.id=s.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT s.* FROM share_sessions s JOIN shares a ON a.token=s.share_token JOIN notes n ON n.id=a.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT r.* FROM refresh_tokens r JOIN sessions s ON s.token=r.session_token WHERE s.user_id=?',(uid,)),
-        ('SELECT d.* FROM note_databases d JOIN notes n ON n.id=d.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT d.* FROM database_records d JOIN notes n ON n.id=d.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT d.* FROM collaborative_docs d JOIN notes n ON n.id=d.note_id WHERE n.user_id=?',(uid,)),
-        ('SELECT * FROM social_requests WHERE sender_id=? OR recipient_id=?',(uid,uid)),
-        ('SELECT * FROM friendships WHERE first_id=? OR second_id=?',(uid,uid)),
-        ('SELECT * FROM invites WHERE login=?',(login,))]:
-        for row in c.execute(query,args):result+=sum(len(value.encode()) if isinstance(value,str) else len(value) if isinstance(value,bytes) else 8 if value is not None else 0 for value in row)
-    return result
-
-
-def note_content_bytes(c,uid):
-    """Logical UTF-8/blob content already included in the site's database."""
-    queries=[
-        'SELECT title,body,blocks,icon,cover FROM notes WHERE user_id=?',
-        'SELECT r.title,r.body,r.blocks FROM note_revisions r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',
-        'SELECT r.properties,r.views FROM note_databases r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',
-        'SELECT r.properties FROM database_records r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',
-        'SELECT r.state FROM collaborative_docs r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',
-        'SELECT r.body,r.mentions FROM note_comments r JOIN notes n ON n.id=r.note_id WHERE n.user_id=?',
-    ]
-    return sum(len(value.encode('utf-8')) if isinstance(value,str) else len(value) if isinstance(value,bytes) else 0
-               for query in queries for row in c.execute(query,(uid,)) for value in row)
 
 def create_admin_router(db,owner,fail,check_password,hash_password,protection,now,tokens,data_dir,cipher,totp_key,gate,admin_access):
     router=Router();backups=Backups(db,data_dir,cipher,totp_key,now);heavy=asyncio.Lock()
@@ -119,13 +80,15 @@ def create_admin_router(db,owner,fail,check_password,hash_password,protection,no
         try:return base64.b64decode(value,validate=True).decode('utf-8')
         except (ValueError,UnicodeError):fail(422,localized_message('incorrectPasswordConfirmation'))
 
-    def account_profile(c,uid,session,*,include_history=False):
+    def managed_profile_url(profile,role,session):
+        if session['role']=='admin' and role=='member' and profile['avatar_url']:
+            return profile | {'avatar_url':profile['avatar_url'].replace('/api/users/','/api/admin/users/')}
+        return profile
+
+    def account_profile(c,uid,session):
         from app.notifications import actor
-        result=actor(c,uid,now(),include_history=include_history)
         role=c.execute('SELECT role FROM users WHERE id=?',(uid,)).fetchone()
-        if session['role']=='admin' and role and role[0]=='member' and result['avatar_url']:
-            result['avatar_url']=result['avatar_url'].replace('/api/users/','/api/admin/users/')
-        return result
+        return managed_profile_url(actor(c,uid,now()),role[0] if role else None,session)
 
     @router.get('/api/admin/users/{uid}/avatar')
     def managed_avatar(uid:str,request:Request):
@@ -156,12 +119,29 @@ def create_admin_router(db,owner,fail,check_password,hash_password,protection,no
                 if sid not in catalog:continue
                 space=catalog[sid];config=configs.get(sid,management.default())
                 connections.setdefault(uid,[]).append({'id':sid,'name':space['name'],'template':profiles.get(sid,'family'),'role':management.role(c,space,uid,config),'teams':[t['name'] for t in config['teams'].values() if uid in t['members']]})
-            for user in sorted(c.execute('SELECT id,login,role,totp,created,settings FROM users').fetchall(),key=lambda user:(user['role']!='owner',user['login'])):
-                uid=user['id'];from app.quota import summary
-                quota=summary(c,uid);data_bytes=account_bytes(c,uid,user['login'])
-                file_bytes=c.execute('SELECT COALESCE(SUM(size),0) FROM files WHERE user_id=?',(uid,)).fetchone()[0]
-                media_bytes=c.execute('SELECT COALESCE(SUM(size),0) FROM media WHERE user_id=?',(uid,)).fetchone()[0]
-                result.append({'profile':account_profile(c,uid,s,include_history=True),'friend':bool(c.execute('SELECT 1 FROM friendships WHERE (first_id=? AND second_id=?) OR (first_id=? AND second_id=?)',(uid,s['user_id'],s['user_id'],uid)).fetchone()),'families':[row[0] for row in c.execute("SELECT m.space_id FROM space_members m JOIN spaces s ON s.id=m.space_id WHERE m.user_id=? AND s.kind='family'",(uid,))],'workspaces':connections.get(uid,[]),'sessions':c.execute("SELECT COUNT(*) FROM sessions WHERE user_id=? AND stage='full' AND expires>?",(uid,now())).fetchone()[0],'passkeys':len(json.loads(user['settings']).get('_passkeys',[])),'file_count':c.execute("SELECT COUNT(*) FROM files WHERE user_id=? AND kind='file'",(uid,)).fetchone()[0],'quota':quota,'id':uid,'login':user['login'],'role':user['role'],'role_label':LABELS[user['role']],'two_factor':bool(user['totp']),'created':user['created'],'can_manage':s['role']=='owner' or user['role']=='member','current':uid==s['user_id'],'deletion':account_deletion(c,uid),'data_bytes':data_bytes,'note_content_bytes':note_content_bytes(c,uid),'media_bytes':media_bytes,'file_bytes':file_bytes,'total_bytes':data_bytes+media_bytes+file_bytes,'notes':c.execute('SELECT COUNT(*) FROM notes WHERE user_id=?',(uid,)).fetchone()[0],'tasks':c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(uid,)).fetchone()[0],'images':c.execute('SELECT COUNT(*) FROM media WHERE user_id=?',(uid,)).fetchone()[0]})
+            stamp = now()
+            accounts = sorted(c.execute('SELECT id,login,role,totp,created,settings FROM users'),
+                              key=lambda u:(u['role']!='owner',u['login']))
+            totals = account_usage(c,accounts,s['user_id'],stamp)
+            people = actors(c,[u['id'] for u in accounts],stamp,include_history=True)
+            deletions = management.read_all(c,DELETION_PREFIX,dict)
+            for user,person in zip(accounts,people):
+                uid,role = user['id'],user['role']
+                usage = totals[uid]
+                workspaces = connections.get(uid,[])
+                result.append({
+                    'profile':managed_profile_url(person,role,s),'friend':usage.friend,
+                    'families':[space['id'] for space in workspaces],'workspaces':workspaces,
+                    'sessions':usage.sessions,'passkeys':len(json.loads(user['settings']).get('_passkeys',[])),
+                    'file_count':usage.file_count,'quota':usage.limits,
+                    'id':uid,'login':user['login'],'role':role,'role_label':LABELS[role],
+                    'two_factor':bool(user['totp']),'created':user['created'],
+                    'can_manage':s['role']=='owner' or role=='member','current':uid==s['user_id'],
+                    'deletion':deletions.get(uid),'data_bytes':usage.data_bytes,
+                    'note_content_bytes':usage.note_content_bytes,'media_bytes':usage.media_bytes,
+                    'file_bytes':usage.file_bytes,'total_bytes':usage.data_bytes+usage.media_bytes+usage.file_bytes,
+                    'notes':usage.notes,'tasks':usage.tasks,'images':usage.images,
+                })
             families=[dict(row) for row in c.execute("SELECT id,name FROM spaces WHERE kind='family' AND owner_id=? ORDER BY created,id",(s['user_id'],))]
         backend=getattr(db,'__self__',None)
         database_bytes=backend.physical_bytes() if backend else sum(path.stat().st_size for path in Path(data_dir).glob('site.sqlite3*') if path.is_file())

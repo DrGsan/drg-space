@@ -314,8 +314,11 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
         with db() as c:
             c.execute('BEGIN IMMEDIATE');space_access(c,sid,s['user_id'],fail)
             if not c.execute('SELECT 1 FROM messages WHERE space_id=? AND id=? AND created>? AND (expires=0 OR expires>?)',(sid,data.message_id,cutoff(now()),now())).fetchone():fail(404,localized_message('theMessageIsNotAvailable'))
-            c.execute('INSERT INTO chat_reads(space_id,user_id,message_id) VALUES(?,?,?) ON CONFLICT(space_id,user_id) DO UPDATE SET message_id=CASE WHEN excluded.message_id>chat_reads.message_id THEN excluded.message_id ELSE chat_reads.message_id END',(sid,s['user_id'],data.message_id))
+            c.execute('INSERT INTO chat_reads(space_id,user_id,message_id) VALUES(?,?,?) '
+                      'ON CONFLICT(space_id,user_id) DO UPDATE SET message_id=excluded.message_id '
+                      'WHERE excluded.message_id>chat_reads.message_id',(sid,s['user_id'],data.message_id))
             reads=receipts(c,sid)
+            # A late notification may need marking even if the cursor did not move.
             changed=mark_chat_read(c,s['user_id'],sid,reads[s['user_id']],now())
         await publish(('chat',sid),{'type':'reads','reads':reads})
         return {'ok':True,'read':changed}
