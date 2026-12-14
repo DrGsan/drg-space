@@ -2,6 +2,7 @@
 from app.i18n import message as localized_message
 import asyncio
 import hashlib
+from itertools import batched
 import json
 import secrets
 import time
@@ -35,33 +36,68 @@ def connected(c,a,b,stamp=None):
     stamp=stamp if stamp is not None else int(time.time())
     return a==b or bool(c.execute('SELECT 1 FROM space_members a JOIN space_members b ON b.space_id=a.space_id WHERE a.user_id=? AND b.user_id=?',(a,b)).fetchone()) or bool(c.execute('SELECT 1 FROM social_requests WHERE expires>? AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))',(stamp,a,b,b,a)).fetchone())
 
-def presence(c,uid,stamp,*,include_history=False):
-    row=c.execute('SELECT last_seen FROM user_presence WHERE user_id=?',(uid,)).fetchone()
-    age=max(0,stamp-row[0]) if row else None
-    active = c.execute("SELECT 1 FROM session_presence p JOIN sessions s ON s.token=p.session_token WHERE s.user_id=? AND s.stage='full' AND s.expires>? AND p.last_seen>? LIMIT 1",(uid,stamp,stamp-90)).fetchone() if age is not None and age<90 else None
-    return {'online':bool(active),'last_seen':row[0] if row and (include_history or age<86400) else None}
-
 def actor(c,uid,stamp,*,include_history=False):
-    row=c.execute('SELECT id,login,settings FROM users WHERE id=?',(uid,)).fetchone()
-    if not row:return {'id':uid,'login':'Удалённый пользователь','avatar_url':None,'online':False,'last_seen':None}
-    profile=json.loads(row['settings']).get('profile',{});aid=profile.get('avatar_id') or profile.get('avatar_preset')
-    return {'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '', 'avatar_preset':profile.get('avatar_preset'), 'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,**presence(c,uid,stamp,include_history=include_history)}
+    return actors(c,[uid],stamp,include_history=include_history)[0]
+
 
 def actors(c,uids,stamp,*,include_history=False):
-    """Same private payload as actor(), with bounded batches instead of N+1 SQL."""
-    uids=list(uids);result={}
-    for start in range(0,len(uids),200):
-        batch=uids[start:start+200];marks=','.join('?' for _ in batch)
-        rows=c.execute('SELECT u.id,u.login,u.settings,p.last_seen FROM users u LEFT JOIN user_presence p ON p.user_id=u.id WHERE u.id IN ('+marks+')',tuple(batch)).fetchall()
-        active={row[0] for row in c.execute("SELECT DISTINCT s.user_id FROM session_presence p JOIN sessions s ON s.token=p.session_token WHERE s.user_id IN ("+marks+") AND s.stage='full' AND s.expires>? AND p.last_seen>?",(*batch,stamp,stamp-90))}
+    """Load each profile once, retaining the requested order and missing users."""
+    uids = list(uids)
+    result = {}
+    for batch in batched(dict.fromkeys(uids),200):
+        marks = ','.join('?' for _ in batch)
+        rows = c.execute(
+            'SELECT u.id,u.login,u.settings,p.last_seen FROM users u '
+            'LEFT JOIN user_presence p ON p.user_id=u.id WHERE u.id IN ('+marks+')',batch
+        ).fetchall()
+        active = set()
+        if any(row['last_seen'] is not None and row['last_seen']>stamp-90 for row in rows):
+            active = {row[0] for row in c.execute(
+                "SELECT DISTINCT s.user_id FROM session_presence p JOIN sessions s ON s.token=p.session_token "
+                "WHERE s.user_id IN ("+marks+") AND s.stage='full' AND s.expires>? AND p.last_seen>?",
+                (*batch,stamp,stamp-90))}
         for row in rows:
-            uid=row['id'];seen=row['last_seen'];age=max(0,stamp-seen) if seen is not None else None
-            profile=json.loads(row['settings']).get('profile',{});aid=profile.get('avatar_id') or profile.get('avatar_preset')
-            result[uid]={'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '',
-                         'avatar_preset':profile.get('avatar_preset'),'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,
-                         'online':age is not None and age<90 and uid in active,
-                         'last_seen':seen if seen is not None and (include_history or age<86400) else None}
+            uid,seen = row['id'],row['last_seen']
+            profile = json.loads(row['settings']).get('profile',{})
+            aid = profile.get('avatar_id') or profile.get('avatar_preset')
+            result[uid] = {
+                'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '',
+                'avatar_preset':profile.get('avatar_preset'),'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,
+                'online':seen is not None and seen>stamp-90 and uid in active,
+                'last_seen':seen if seen is not None and (include_history or seen>stamp-86400) else None,
+            }
     return [result.get(uid,{'id':uid,'login':'Удалённый пользователь','avatar_url':None,'online':False,'last_seen':None}) for uid in uids]
+
+
+def live_messages(c, ids, stamp):
+    """The inbox and read receipts must agree about expired and deleted messages."""
+    from app.chat_storage import cutoff
+    for batch in batched(ids,256):
+        marks = ','.join('?' for _ in batch)
+        yield from c.execute('SELECT id,space_id,created,expires FROM messages WHERE id IN ('+marks+') '
+                             'AND created>? AND (expires=0 OR expires>?)',(*batch,cutoff(stamp),stamp))
+
+
+def mark_chat_read(c, uid, sid, through, stamp):
+    # The payload is encrypted. Narrow the candidates before looking up live messages.
+    candidates = {}
+    for row in c.execute("SELECT id,payload FROM notifications WHERE user_id=? AND kind='message' "
+                         "AND read=0 AND created>?",(uid,stamp-RETENTION)):
+        payload = json.loads(row['payload'])
+        if not isinstance(payload,dict) or payload.get('space_id')!=sid:
+            continue
+        mid = payload.get('message_id')
+        if type(mid) is int and 0<mid<=through:
+            candidates.setdefault(mid,[]).append(row['id'])
+    ids = [nid for message in live_messages(c,candidates,stamp) if message['space_id']==sid
+           for nid in candidates[message['id']]]
+    changed = 0
+    for batch in batched(ids,256):
+        marks = ','.join('?' for _ in batch)
+        changed += c.execute("UPDATE notifications SET read=1 WHERE user_id=? AND kind='message' "
+                             "AND read=0 AND id IN ("+marks+")",(uid,*batch)).rowcount
+    return changed
+
 
 class InboxView:
     """One transaction's access snapshot; counting never builds UI previews."""
@@ -78,12 +114,9 @@ class InboxView:
         ids={json.loads(r['payload']).get('message_id') for r in rows if r['kind']=='message'}
         ids={mid for mid in ids if type(mid) is int and mid not in self.messages}
         for mid in ids:self.messages[mid]=None
-        ids=list(ids)
-        for start in range(0,len(ids),256):
-            batch=ids[start:start+256]
-            for r in self.c.execute('SELECT id,space_id,created,expires FROM messages WHERE id IN ('+','.join('?' for _ in batch)+') AND created>? AND (expires=0 OR expires>?)',(*batch,cutoff(self.stamp),self.stamp)):
-                self.messages[r['id']]=dict(r)
-                if r['created']<=cutoff(self.stamp+CACHE_SECONDS):self.next_expiry=min(self.next_expiry,self.stamp+1)
+        for r in live_messages(self.c,ids,self.stamp):
+            self.messages[r['id']]=dict(r)
+            if r['created']<=cutoff(self.stamp+CACHE_SECONDS):self.next_expiry=min(self.next_expiry,self.stamp+1)
 
     def permitted(self,row,data):
         c,uid,stamp=self.c,self.uid,self.stamp

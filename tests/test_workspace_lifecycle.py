@@ -67,7 +67,10 @@ def test_scheduled_deletion_blocks_all_entries_and_can_be_cancelled_then_purged(
     c.post(f'/api/chat/{sid}/messages', json={'body': 'retained until deadline', 'client_id': 'lifecycle-message-123'})
     assert employee.delete('/api/social/spaces/' + sid).status_code == 403
     started = m.now(); result = c.delete('/api/social/spaces/' + sid); assert result.status_code == 200, result.text
-    end = result.json()['deletion']['delete_at']; assert end-started == seconds
+    deletion = result.json()['deletion']
+    assert started <= deletion['created'] <= m.now()
+    end = deletion['delete_at']
+    assert end - deletion['created'] == seconds
     assert c.delete('/api/social/spaces/' + sid).json()['deletion']['delete_at'] == end
     assert employee.post('/api/social/spaces/' + sid + '/restore').status_code == 403
     assert c.get('/api/social').json()['spaces'][0]['deletion']['delete_at'] == end

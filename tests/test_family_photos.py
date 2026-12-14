@@ -10,6 +10,23 @@ EXPORT='export:abcdef0123456789'
 FILE='a'*32
 
 
+def test_group_stream_stops_immediately_when_access_is_revoked(monkeypatch):
+    from unittest.mock import Mock
+    gate=Mock(side_effect=[None,PermissionError('revoked')])
+    monkeypatch.setattr(m.family_photos,'gate',gate)
+    response,stream_client=Mock(),Mock()
+    response.iter_bytes.return_value=iter([b'first',b'second'])
+    request=object()
+    stream=m.family_photos.group_content(request,G1,stream_client,response)
+    assert next(stream)==b'first'
+    with pytest.raises(PermissionError):
+        next(stream)
+    assert gate.call_count==2
+    gate.assert_called_with(request,G1)
+    response.close.assert_called_once_with()
+    stream_client.close.assert_called_once_with()
+
+
 @pytest.fixture
 def connected(monkeypatch):
     bridge=m.family_photos

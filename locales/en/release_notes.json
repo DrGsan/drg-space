@@ -1,4 +1,9 @@
 {
+  "release5_7_2_rc_1Title": "Faster conversations, contacts and file lists",
+  "release5_7_2_rc_1Change1": "Messages and People and groups load with fewer database calls when you belong to many conversations.",
+  "release5_7_2_rc_1Change2": "Searching messages and marking a conversation as read now process matching records in batches.",
+  "release5_7_2_rc_1Change3": "Sorting by file type in Files, shared folders and the private vault now looks up each file type only once per sort.",
+  "release5_7_2_rc_1Change4": "The browser loads less JavaScript at startup because translated text takes up less space.",
   "release5_7_0Title": "Reminders between servers",
   "release5_7_0Change1": "Send one reminder to a friend on another Space server. Update or withdraw the offer while it is pending.",
   "release5_7_0Change2": "Accept an incoming offer to add an independent copy to your personal reminders, or decline it.",

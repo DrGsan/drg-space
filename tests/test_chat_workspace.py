@@ -36,10 +36,74 @@ def test_rooms_preview_unread_preferences_and_relationship_scope():
     assert c.put('/api/chat/'+sid+'/preferences',json={'pinned':'true'}).status_code==422
     uid=g.get('/api/me').json()['id'];ok(g.put('/api/chat/'+sid+'/preferences',json={'favorite':True}))
     ok(c.delete('/api/social/families/'+sid+'/members/'+uid))
-    assert ok(g.get('/api/chat/rooms'))=={'items':[],'unread':0}
+    assert ok(g.get('/api/chat/rooms'))=={'items':[],'unread':0,'federated':[]}
     assert g.post('/api/chat/'+sid+'/read',json={'message_id':first['id']}).status_code==404
     enabled(c,False);assert c.get('/api/chat/rooms').status_code==403
     assert client().get('/api/chat/rooms').status_code==401
+
+
+def test_room_lists_search_and_read_use_bounded_sql(monkeypatch):
+    """Many rooms, more than one batch of alerts, and a former sender."""
+    from app.database import Connection
+    c,_,_=owner()
+    enabled(c)
+    uid=ok(c.get('/api/me'))['id']
+    stamp=m.now()
+    ids=[secrets.token_urlsafe(12) for _ in range(24)]
+    last=ids[-1]
+    with m.db() as db:
+        def alert(sid,mid):
+            payload=json.dumps({'space_id':sid,'message_id':mid})
+            db.execute("INSERT INTO notifications(user_id,kind,payload,created) VALUES(?,'message',?,?)",
+                       (uid,payload,stamp))
+
+        for i,sid in enumerate(ids):
+            sender=secrets.token_hex(16)
+            db.execute('INSERT INTO users(id,login,password,role,created) VALUES(?,?,?,?,?)',
+                       (sender,f'contact{i}','test','user',stamp))
+            db.execute('INSERT INTO spaces(id,kind,name,owner_id,created) VALUES(?,?,?,?,?)',
+                       (sid,'family',f'Room {i}',uid,stamp))
+            for user in (uid,sender):
+                db.execute('INSERT INTO space_members VALUES(?,?,?)',(sid,user,stamp))
+            for j in range(260 if sid==last else 1):
+                mid=db.execute('INSERT INTO messages(space_id,sender_id,client_id,body,created) VALUES(?,?,?,?,?)',
+                               (sid,sender,secrets.token_hex(12),'Sample',stamp)).lastrowid
+                alert(sid,mid)
+            if not i:
+                # This reference is below the cursor but belongs to a different room.
+                alert(last,mid)
+                db.execute('DELETE FROM space_members WHERE space_id=? AND user_id=?',(sid,sender))
+        db.execute('UPDATE messages SET expires=? WHERE id=?',(stamp-1,mid-1))
+        alert(last,mid)
+
+    original=Connection._execute
+    queries=[]
+    def counted(self,query,parameters=()):
+        queries.append(query)
+        return original(self,query,parameters)
+
+    monkeypatch.setattr(Connection,'_execute',counted)
+    def bounded(path,**kwargs):
+        queries.clear()
+        data=ok(c.post(path,**kwargs) if kwargs else c.get(path))
+        assert len(queries)<35, (path,len(queries))
+        return data
+
+    assert bounded('/api/chat/typing')['rooms']=={}
+    spaces=bounded('/api/social')['spaces']
+    assert len(spaces)==len(ids) and all(space['manage'] for space in spaces)
+    rooms={item['id']:item for item in bounded('/api/chat/rooms')['items']}
+    assert set(rooms)==set(ids) and rooms[last]['unread']==259
+    assert rooms[ids[0]]['last_message']['sender_profile']['login']=='contact0'
+    assert all('space_role' not in p for room in rooms.values() for p in room['members'])
+    results=bounded(f'/api/chat/{last}/search?q=Sample')
+    assert len(results['items'])==100 and results['more']
+    assert results['items'][-1]==rooms[last]['last_message']
+    assert bounded(f'/api/chat/{last}/read',json={'message_id':mid})['read']==260
+    assert bounded(f'/api/chat/{last}/read',json={'message_id':mid})['read']==0
+    with m.db() as db:
+        unread=db.execute("SELECT COUNT(*) FROM notifications WHERE user_id=? AND kind='message' AND read=0",(uid,))
+        assert unread.fetchone()[0]==len(ids)-1+2  # Other rooms, mismatched and expired.
 
 
 def test_read_cursor_does_not_mark_newer_messages_or_another_room():

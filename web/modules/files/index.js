@@ -1,5 +1,5 @@
 import {fileShare} from './sharing.js';
-import {tText,tHtml,locale} from "../../core/i18n.js";
+import {tText,tHtml} from "../../core/i18n.js";
 import './drive.css';
 import {mobileApp} from '../../core/mobile.js';
 import {fileEditor} from './file-editor.js';
@@ -9,7 +9,7 @@ import {withUploadRateRetry,UploadStoppedError} from './upload-retry.js';
 import {mediaPreview,sendFileCopy} from './preview.js';
 import {downloadFile} from './download.js';
 import {watchFileDeadlines} from './deadline-refresh.js';
-import {driveShell,driveStorage,driveRow,driveAccessUntil,driveSharingBadges,fileType,icon,driveBrand,driveMenu,closeDriveMenu} from './drive-ui.js';
+import {driveShell,driveStorage,driveRow,driveAccessUntil,driveSharingBadges,fileType,sortDriveItems,icon,driveBrand,driveMenu,closeDriveMenu} from './drive-ui.js';
 import {inboxController} from '../notifications/index.js';
 import {fromFileList,fromDirectory,folderPlacement,uploadFolder} from './folder-upload.js';
 import {confirmPlacement,placementChanged,placementHeaders,reviewInsertion} from './placement.js';
@@ -101,11 +101,6 @@ export async function mountFiles(host,ctx){
       const navigate=id=>{if(busy&&!loading)return;load({parent:id||null,view:'active'});};
       [...host.querySelectorAll('[data-files-view]'),...(bottom?.querySelectorAll('[data-mobile-files-view]')||[])].forEach(b=>b.onclick=()=>{if(busy&&!loading)return;const view=b.dataset.filesView||b.dataset.mobileFilesView;sort=view==='recent'?'updated':'name';load({view,parent:null});});
       host.querySelectorAll('[data-folder]').forEach(b=>b.onclick=()=>navigate(b.dataset.folder));
-      const visibleItems=()=>[...data.items].sort((a,b)=>{
-        if(sort==='updated')return b.updated-a.updated||a.name.localeCompare(b.name,locale());
-        if(sort==='size')return b.size-a.size||a.name.localeCompare(b.name,locale());
-        return (a.kind===b.kind?0:a.kind==='folder'?-1:1)||(sort==='kind'?fileType(a).localeCompare(fileType(b),locale()):0)||a.name.localeCompare(b.name,locale(),{numeric:true});
-      });
       const refreshItems=async(quiet=false)=>{
         let next;
         try{next=await ctx.api(trash?'/files/trash':'/files?view='+view+(view==='active'&&parent?'&parent_id='+encodeURIComponent(parent):''));}
@@ -121,7 +116,7 @@ export async function mountFiles(host,ctx){
       const syncSelection=()=>{
         if(seq!==renderedSequence)return;
         list.querySelectorAll('[data-file-row]').forEach(row=>{const checked=selected.has(row.dataset.fileRow);row.classList.toggle('is-selected',checked);const input=$('[data-select-file]',row);if(input)input.checked=checked;});
-        $('[data-file-summary]',host).textContent=tText("files:objects2", {value0:(selected.size?(""+tText("files:selected", {value0:(selected.size)})+" "):''), value1:(visibleItems().length)});
+        $('[data-file-summary]',host).textContent=tText("files:objects2", {value0:(selected.size?(""+tText("files:selected", {value0:(selected.size)})+" "):''), value1:data.items.length});
         for(const attr of ['download','delete','share','more','send']){const button=$('[data-'+attr+'-selected]',host);if(button)button.disabled=busy||(['share','more','send'].includes(attr)?selected.size!==1:!selected.size);}
         const send=$('[data-send-selected]',host);if(send&&selected.size===1)send.disabled=busy||data.items.find(f=>selected.has(f.id))?.kind==='folder';
       };
@@ -270,7 +265,7 @@ export async function mountFiles(host,ctx){
       };
       let dragged=[];
       const render=()=>{
-        editing=false;const items=visibleItems();panel.dataset.layout=trash?'list':layout;
+        editing=false;const items=sortDriveItems(data.items,sort,{nameOnTie:true});panel.dataset.layout=trash?'list':layout;
         const filesById=new Map(items.map(f=>[f.id,f]));
         if(items.length){
           const existing=new Map([...list.children].filter(row=>row.dataset.fileRow).map(row=>[row.dataset.fileRow,row]));

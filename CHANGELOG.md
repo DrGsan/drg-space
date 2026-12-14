@@ -2,6 +2,13 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.7.2-rc.1] — 2026-12-14 — Faster conversations, contacts and file lists
+
+- Messages and People and groups load with fewer database calls when you belong to many conversations.
+- Searching messages and marking a conversation as read now process matching records in batches.
+- Sorting by file type in Files, shared folders and the private vault now looks up each file type only once per sort.
+- The browser loads less JavaScript at startup because translated text takes up less space.
+
 ## [5.7.0] — 2026-12-04 — Reminders between servers
 
 - Send one reminder to a friend on another Space server. Update or withdraw the offer while it is pending.
