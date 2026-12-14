@@ -1,7 +1,7 @@
-import {tText,tHtml,locale} from "../../core/i18n.js";
+import {tText,tHtml} from "../../core/i18n.js";
 import './shared.css';
 import {$,esc,bytes,date,formBind} from '../../core/ui.js';
-import {driveBrand,driveRow,fileType,fileCategory,icon,tool,driveMenu,closeDriveMenu} from './drive-ui.js';
+import {driveBrand,driveRow,fileType,fileCategory,sortDriveItems,icon,tool,driveMenu,closeDriveMenu} from './drive-ui.js';
 import {fileArtwork} from './file-art.js';
 import {mediaPreview} from './preview.js';
 import {fileEditor} from './file-editor.js';
@@ -80,12 +80,13 @@ export async function mountSharedFiles(root,ctx,token){
     properties(file);
    };
    const menu=(file,anchor)=>driveMenu(anchor,[{label:file.kind==='folder'?tText("files:open"):tText("files:view"),icon:file.kind==='folder'?'chevron':'preview',attr:'data-shared-preview',action:()=>open(file)},{label:tText("files:properties"),icon:'properties',attr:'data-shared-info',action:()=>properties(file)},{separator:true},{label:file.kind==='folder'?tText("files:downloadFolder"):tText("files:downloadFile"),icon:'download',attr:'data-shared-download',action:()=>download(file)}]);
+   const filesById=new Map(data.items.map(file=>[file.id,file]));
    const render=()=>{
     panel.dataset.layout=layout;
-    const items=[...data.items].sort((a,b)=>sort==='updated'?b.updated-a.updated:sort==='size'?b.size-a.size:(a.kind===b.kind?0:a.kind==='folder'?-1:1)||(sort==='kind'?fileType(a).localeCompare(fileType(b),locale()):0)||a.name.localeCompare(b.name,locale(),{numeric:true}));
+    const items=sortDriveItems(data.items,sort);
     list.innerHTML=items.map(file=>driveRow(file,false,{shared:true,prefix,draggable:false})).join('')||`<div class="file-empty drive-empty">${icon('folder')}<strong>${tHtml("files:folderIsCurrentlyEmpty")}</strong><span>${canUpload?tText("files:youCanAddFilesToIt"):tText("files:filesWillAppearHereWhenTheOwnerAdds")}</span></div>`;
     list.querySelectorAll('[data-file-row]').forEach(row=>{
-     const file=items.find(file=>file.id===row.dataset.fileRow),select=()=>{selected.has(file.id)?selected.delete(file.id):selected.add(file.id);sync();};
+     const file=filesById.get(row.dataset.fileRow),select=()=>{selected.has(file.id)?selected.delete(file.id):selected.add(file.id);sync();};
      $('[data-select-file]',row).onchange=select;
      row.onclick=event=>{if(!busy&&!event.target.closest('button,input')){if(!event.metaKey&&!event.ctrlKey)selected.clear();select();}};
      $('[data-shared-open]',row).onclick=()=>open(file);

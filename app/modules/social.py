@@ -1,11 +1,15 @@
 """Consent-based contacts and owner-managed workspaces, independent of chat."""
 from app.i18n import message as localized_message
 import secrets, json
-from app.notifications import notify,actor
-from app.modules.family_avatars import avatar_url,register_avatars,purge_avatars
+from collections import Counter, defaultdict
+from itertools import batched
+from app.notifications import notify,actors
+from app.modules import family_avatars
+from app.modules.family_avatars import register_avatars,purge_avatars
 from app.http import Router, Request
 from pydantic import BaseModel, Field, ConfigDict
-from app.space_profiles import SpaceTemplate, templates, save as save_template, purge_orphans as purge_profiles
+from app import space_profiles
+from app.space_profiles import SpaceTemplate, save as save_template, purge_orphans as purge_profiles
 from app import workspace_management as management
 
 SCHEMA='''
@@ -43,6 +47,71 @@ def ensure_friendship(c,sender,recipient,stamp,fail):
     for uid in (a,b):c.execute('INSERT INTO space_members VALUES(?,?,?)',(sid,uid,stamp))
     c.execute('INSERT INTO friendships VALUES(?,?,?)',(a,b,sid))
     return sid
+
+
+def shared_members(c, uid):
+    """Only members of spaces the caller belongs to, including the caller."""
+    return c.execute(
+        'SELECT m.space_id,m.user_id,m.created FROM space_members mine '
+        'JOIN space_members m ON m.space_id=mine.space_id WHERE mine.user_id=?', (uid,)
+    )
+
+
+def member_spaces(c, uid, stamp, *, include_roles=False):
+    """Build the common contact and chat fields for this user's memberships only."""
+    from app.workspace_lifecycle import DELETE_PREFIX
+
+    spaces = c.execute(
+        'SELECT s.*,u.login AS owner_login FROM space_members m JOIN spaces s ON s.id=m.space_id '
+        'JOIN users u ON u.id=s.owner_id WHERE m.user_id=? ORDER BY s.created DESC', (uid,)
+    ).fetchall()
+    if not spaces:
+        return []
+    members = defaultdict(list)
+    for row in shared_members(c,uid):
+        members[row['space_id']].append((row['user_id'],row['created']))
+    # Membership can be revoked between the two reads on PostgreSQL.
+    spaces = [row for row in spaces if row['id'] in members]
+    people = {user for group in members.values() for user,_ in group}
+    profiles = {p['id']:p for p in actors(c,sorted(people),stamp)}
+    items = []
+    for batch in batched(spaces, 100):
+        keys = [DELETE_PREFIX+row['id'] for row in batch]
+        for row in batch:
+            if row['kind']=='family':
+                keys.extend(prefix+row['id'] for prefix in (family_avatars.PREFIX,management.PREFIX,space_profiles.PREFIX))
+        settings = dict(c.execute('SELECT key,value FROM app_settings WHERE key IN ('+','.join('?' for _ in keys)+')',tuple(keys)))
+        for row in batch:
+            sid = row['id']
+            family = row['kind']=='family'
+            config = management.default()
+            if management.PREFIX+sid in settings:
+                config = management.validate(json.loads(settings[management.PREFIX+sid]))
+            template = 'family' if family else None
+            if space_profiles.PREFIX+sid in settings:
+                template = space_profiles.validate(json.loads(settings[space_profiles.PREFIX+sid]))['template']
+            avatar = settings.get(family_avatars.PREFIX+sid)
+            role = management.role(c,row,uid,config)
+            item = dict(row)
+            item['owner'] = item.pop('owner_id')==uid
+            item['template'] = template
+            item['manage'] = family and role in ('owner','admin')
+            item['deletion'] = json.loads(settings[DELETE_PREFIX+sid]) if DELETE_PREFIX+sid in settings else None
+            item['avatar_url'] = family_avatars.avatar_link(sid,avatar) if avatar is not None else None
+            group = []
+            for user,joined in members[sid]:
+                person = profiles[user]
+                if include_roles:
+                    person = person | {'joined_at':joined,'space_role':management.role(c,row,user,config)}
+                group.append(person)
+            item['members'] = sorted(group,key=lambda member:member['login'])
+            if row['kind']=='friends':
+                item['name'] = next((p.get('display_name') or p['login'] for p in item['members'] if p['id']!=uid),'Друг')
+            if include_roles:
+                item.update(advanced=config['advanced'],role=role,teams=config['teams'],
+                            advanced_available=management.supports_advanced(template),owner_user_id=row['owner_id'])
+            items.append(item)
+    return items
 
 
 def space_access(c,sid,uid,fail,allow_pending=False):
@@ -118,21 +187,15 @@ def create_social_router(db,ready,now,fail,rate):
     def overview(request:Request):
         s=ready(request);uid=s['user_id']
         with db() as c:
-            spaces=[];profiles=templates(c)
             from app.note_access import access_index
-            index=access_index(c)
-            for row in c.execute('SELECT s.*,u.login AS owner_login FROM spaces s JOIN space_members m ON m.space_id=s.id JOIN users u ON u.id=s.owner_id WHERE m.user_id=? ORDER BY s.created DESC',(uid,)):
-                item=dict(row);item['owner']=item.pop('owner_id')==uid
-                item['template']=profiles.get(row['id'],'family') if row['kind']=='family' else None
-                config=management.get(c,row['id']) if row['kind']=='family' else management.default()
-                item.update(manage=management.is_manager(c,row['id'],uid),advanced=config['advanced'],role=management.role(c,row,uid,config),teams=config['teams'],advanced_available=management.advanced_available(c,row['id']) if row['kind']=='family' else False,owner_user_id=row['owner_id'])
-                from app.workspace_lifecycle import pending
-                item['deletion']=pending(c,row['id'])
-                item['avatar_url']=avatar_url(c,row['id']) if row['kind']=='family' else None
-                item['members']=sorted([{**actor(c,m['id'],now()),'joined_at':m['joined_at']} for m in c.execute('SELECT u.id,u.login,m.created AS joined_at FROM users u JOIN space_members m ON m.user_id=u.id WHERE m.space_id=?',(row['id'],))],key=lambda member:member['login'])
-                for person in item['members']:person['space_role']=management.role(c,row,person['id'],config)
-                if item['kind']=='friends':item['name']=next(((m.get('display_name') or m['login']) for m in item['members'] if m['id']!=uid),'Друг')
-                item['notes']=sum(n['space_id']==row['id'] and not n['deleted'] and index.visible(n,uid) for n in index.pages.values());spaces.append(item)
+            spaces = member_spaces(c,uid,now(),include_roles=True)
+            if spaces:
+                index = access_index(c)
+                ids = {space['id'] for space in spaces}
+                counts = Counter(note['space_id'] for note in index.pages.values()
+                                 if note['space_id'] in ids and not note['deleted'] and index.visible(note,uid))
+                for space in spaces:
+                    space['notes'] = counts[space['id']]
             pending=[dict(row)|{'incoming':row['recipient_id']==uid} for row in c.execute('SELECT r.*,a.login AS sender,b.login AS recipient,s.name AS space_name FROM social_requests r JOIN users a ON a.id=r.sender_id JOIN users b ON b.id=r.recipient_id LEFT JOIN spaces s ON s.id=r.space_id WHERE (r.sender_id=? OR r.recipient_id=?) AND r.expires>? ORDER BY r.created DESC',(uid,uid,now()))]
         return {'spaces':spaces,'requests':pending}
     def create_space(data,request,template):

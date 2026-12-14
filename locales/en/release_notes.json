@@ -1,4 +1,12 @@
 {
+  "release5_7_2Title": "Faster conversations, reminders and account reports",
+  "release5_7_2Change1": "Messages and People and groups load with fewer database calls when you belong to many conversations.",
+  "release5_7_2Change2": "Searching messages and marking a conversation as read now process matching records in batches.",
+  "release5_7_2Change3": "Sorting by file type in Files, shared folders and the private vault now looks up each file type only once per sort.",
+  "release5_7_2Change4": "The browser loads less JavaScript at startup because translated text takes up less space.",
+  "release5_7_2Change5": "Accounts and data now calculates storage for all accounts together and reads note content once.",
+  "release5_7_2Change6": "Large reminder lists open faster because each branch can find its children without scanning the entire list.",
+  "release5_7_2Change7": "Notifications reuse records already read for the page when counting unread items.",
   "release5_7_0Title": "Reminders between servers",
   "release5_7_0Change1": "Send one reminder to a friend on another Space server. Update or withdraw the offer while it is pending.",
   "release5_7_0Change2": "Accept an incoming offer to add an independent copy to your personal reminders, or decline it.",
