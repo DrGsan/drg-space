@@ -21,9 +21,13 @@ def people(value):
     return isinstance(value, list) and len(value) <= 50 and all(uid(u) for u in value) and len(set(value)) == len(value)
 
 
+def supports_advanced(template):
+    return template in {'project', 'organization'}
+
+
 def advanced_available(c, sid):
     from app.space_profiles import templates
-    return templates(c).get(sid, 'family') in {'project', 'organization'}
+    return supports_advanced(templates(c).get(sid, 'family'))
 
 
 def default():

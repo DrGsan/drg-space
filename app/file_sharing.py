@@ -29,8 +29,7 @@ def fail(key,status=409):raise HTTPError(status,message(key))
 
 def lock(c,uid):
     # All link/move/timer mutations and scheduled deletion take the same lock.
-    # SQLite writers are already serialized by BEGIN IMMEDIATE.
-    if c.backend.kind=='postgres':c.raw.execute('SELECT id FROM users WHERE id=%s FOR UPDATE',(uid,))
+    c.lock_user(uid)
 
 def budget(c,token):
     row=c.execute('SELECT download_limit,used,version FROM file_share_limits WHERE share_token=?',(token,)).fetchone()

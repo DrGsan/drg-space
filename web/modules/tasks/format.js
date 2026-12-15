@@ -35,14 +35,14 @@ export function dateLabel(day,time=''){
 export function safeTaskUrl(value){
  try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:'';}catch{return '';}
 }
-export function matchesView(task,view,showCompleted=false){
- if(view.scope&&!matchesSource(task,view.scope,today()))return false;
+export function matchesView(task,view,showCompleted=false,day){
+ if(view.scope&&!matchesSource(task,view.scope,day??today()))return false;
  if(view.kind==='list')return task.list_id===view.id&&(showCompleted||!task.done);
  if(view.kind==='day')return task.day===view.day&&(showCompleted||!task.done);
  if(view.kind==='tag')return (task.tags||[]).includes(view.tag)&&(showCompleted||!task.done);
  if(view.id==='completed')return !!task.done;
  if(task.done&&!showCompleted)return false;
- if(view.id==='today')return !!task.day&&task.day<=today();
+ if(view.id==='today')return !!task.day&&task.day<=(day??today());
  if(view.id==='scheduled')return !!task.day;
  if(view.id==='flagged')return !!task.flagged;
  if(view.id==='important')return Number(task.priority)===3;

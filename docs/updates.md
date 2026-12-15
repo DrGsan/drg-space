@@ -1,8 +1,16 @@
 # Updating DrG Space
 
-## 5.8.0-rc.1
+## 5.8.0-rc.2
 
 The 5.7.0 schema and data directory are compatible. Rebuild with the existing Compose settings. Both servers need a build with chat attachment support. If your installation uses a custom reverse proxy, allow a request body of at least 51 MiB only on the federated chat attachment upload endpoint. The bundled Caddyfile includes this limit.
+
+## 5.7.3-rc.1
+
+Rebuild Space with the existing Compose files, environment and volumes. The 5.7.0 schema is compatible. Both installations need this version to share a reminder list. Earlier accepted reminders remain in their recipient's personal list. The legacy single-reminder offer endpoints are retired.
+
+## 5.7.2
+
+Rebuild the app with your existing configuration using `docker compose up -d --build --no-deps app`. No schema changes, data migrations or edits to `.env` are required. Reload open browser tabs to use the smaller startup bundle, updated file sorting and faster reminder lists.
 
 ## 5.7.0
 

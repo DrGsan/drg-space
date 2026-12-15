@@ -12,15 +12,17 @@ import {startPresence} from '../../core/presence.js';
 import {pushSupportMessage} from '../../core/push.js';
 import {appBadge} from '../../core/app-badge.js';
 import {applyMessageReads,syncDeliveredReads} from '../../core/notification-reads.js';
+import {externalLabel} from '../federation/labels.js';
+import {externalListId,relay} from '../tasks/federation.js';
 export const inboxIcon = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg>`;
 
 function systemIcon(kind){
  const paths={session:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-4-11 3 3 5-5"/>',security:'<path d="M12 2 4 5v6c0 5 4 8 8 11 4-3 8-6 8-11V5Z"/><path d="m8 12 3 3 5-6"/>',quota:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',call:'<path d="m4 3 4 1 1 5-3 2c2 4 3 5 7 7l2-3 5 1 1 4c-1 4-7 2-12-2S1 4 4 3Z"/>',mention:'<circle cx="11" cy="11" r="4"/><path d="M15 7v7c0 4 8 2 6-5a9 9 0 1 0-5 12"/>'};
- if(['invitation','task_invitation'].includes(kind))return sidebarIcon('users-round');
+ if(['invitation','task_invitation','federated_task_invitation'].includes(kind))return sidebarIcon('users-round');
  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[kind]||'<path d="M21 11a9 9 0 0 1-9 9H3l2-5a9 9 0 1 1 16-4Z"/><path d="M8 8h8M8 12h5"/>'}</svg>`;
 }
 let active;
-const titles={tracker:tText("tracker:notification"),tracker_invitation:tText("tracker:projectInvitation"),task_invitation:tText("notifications:reminderInvitation"),family_export_ready:tText("notifications:familyPhotoArchiveIsReady"),security:tText("notifications:portalSecurity"),quota:tText("notifications:spaceQuotaChanged"),invitation:tText("notifications:invitation"),call:tText("notifications:voiceCall"),message:tText("notifications:newMessage"),family_message:tText("notifications:newMessage"),federation_message:tText("notifications:newMessage"),session:tText("notifications:newAccountLogin"),mention:tText("notifications:youHaveBeenMentioned")};
+const titles={tracker:tText("tracker:notification"),tracker_invitation:tText("tracker:projectInvitation"),task_invitation:tText("notifications:reminderInvitation"),federated_task_invitation:tText("notifications:reminderInvitation"),family_export_ready:tText("notifications:familyPhotoArchiveIsReady"),security:tText("notifications:portalSecurity"),quota:tText("notifications:spaceQuotaChanged"),invitation:tText("notifications:invitation"),call:tText("notifications:voiceCall"),message:tText("notifications:newMessage"),family_message:tText("notifications:newMessage"),federation_message:tText("notifications:newMessage"),session:tText("notifications:newAccountLogin"),mention:tText("notifications:youHaveBeenMentioned")};
 let audio;
 function unlockAudio(){try{audio??=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}}
 document.addEventListener('pointerdown',unlockAudio,{once:true});document.addEventListener('keydown',unlockAudio,{once:true});
@@ -36,7 +38,7 @@ function createInbox(initial){
   const seen=new Set(),cleared=new Map(),reads={};const uid=ctx.state.me.id;
   const prefs=()=>({sound:true,popups:true,...ctx.state.me.settings.notifications});
   const badge=()=>{if(disposed)return;appBadge.set(unread);const button=document.querySelector('#open-inbox');if(!button)return;const label=tText("notifications:notifications", {value0:(unread?(" "+tText("notifications:unread", {value0:(unread)})+""):'')});if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);renderMarkup(button,`${inboxIcon}${unread?`<b class=notification-count>${unread>99?'99+':unread}</b>`:''}`);};
-  function description(item){const p=item.payload;if(item.kind==='tracker')return tText('tracker:notificationDescription',{title:p.title});if(item.kind==='tracker_invitation')return tText('tracker:invitationDescription',{name:p.project_name});const actor=personName(p.actor_profile||{id:p.actor_id,login:p.actor||''});return item.kind==='task_invitation'?tText('notifications:invitesToReminderList',{actor,list:p.list_name}):item.kind==='family_export_ready'?tText("notifications:zipIsReadyToDownload", {value0:(p.group_title||tText("notifications:familyGroup"))}):item.kind==='security'?tText("notifications:securityEventDetectedDetailsAreAvailableInAdministration"):item.kind==='quota'?(p.limit_bytes===null?tText("notifications:nowUnlimitedWorkspace"):tText("notifications:newLimitGb", {value0:(formatNumber((p.limit_bytes/1024**3),{minimumFractionDigits:2,maximumFractionDigits:2}))})):item.kind==='session'?sessionDescription(p):item.kind==='invitation'?tText("notifications:invites", {value0:(actor), value1:(p.kind==='family'?tText("notifications:toTheWorkspace", {value0:(p.space_name)}):tText("notifications:addHimAsAFriend"))}):`${p.actor_id?actor:p.actor||''}${p.preview?' · '+p.preview:''}`;}
+  function description(item){const p=item.payload;if(item.kind==='tracker')return tText('tracker:notificationDescription',{title:p.title});if(item.kind==='tracker_invitation')return tText('tracker:invitationDescription',{name:p.project_name});const actor=personName(p.actor_profile||{id:p.actor_id,login:p.actor||''});return ['task_invitation','federated_task_invitation'].includes(item.kind)?tText('notifications:invitesToReminderList',{actor,list:p.list_name}):item.kind==='family_export_ready'?tText("notifications:zipIsReadyToDownload", {value0:(p.group_title||tText("notifications:familyGroup"))}):item.kind==='security'?tText("notifications:securityEventDetectedDetailsAreAvailableInAdministration"):item.kind==='quota'?(p.limit_bytes===null?tText("notifications:nowUnlimitedWorkspace"):tText("notifications:newLimitGb", {value0:(formatNumber((p.limit_bytes/1024**3),{minimumFractionDigits:2,maximumFractionDigits:2}))})):item.kind==='session'?sessionDescription(p):item.kind==='invitation'?tText("notifications:invites", {value0:(actor), value1:(p.kind==='family'?tText("notifications:toTheWorkspace", {value0:(p.space_name)}):tText("notifications:addHimAsAFriend"))}):`${p.actor_id?actor:p.actor||''}${p.preview?' · '+p.preview:''}`;}
   function sessionDescription(payload){
     const agent=payload.agent||'',browser=/Edg\//.test(agent)?'Edge':/Firefox\//.test(agent)?'Firefox':/Chrome\//.test(agent)?'Chrome':/Safari\//.test(agent)?'Safari':tText("notifications:browser"),device=/iPad/.test(agent)?'iPad':/iPhone/.test(agent)?'iPhone':/Android/.test(agent)?'Android':/Macintosh|Mac OS/.test(agent)?'Mac':/Windows/.test(agent)?'Windows':/Linux/.test(agent)?'Linux':'';
     return [browser,device,payload.ip].filter(Boolean).join(' · ');
@@ -51,6 +53,20 @@ function createInbox(initial){
   async function act(item,action){
     try{
       if(['tracker','tracker_invitation'].includes(item.kind)){if(!ctx.moduleEnabled('tracker')){ctx.toast(tText('tracker:enableModule'));return ctx.navigate('settings');}await mark(item);dialog?.querySelector('.modal-close')?.click();ctx.state.trackerProject=item.payload.project_id;ctx.state.trackerIssue=item.payload.issue_id;return ctx.navigate('tracker');}
+      if(item.kind==='federated_task_invitation'){
+        const p=item.payload,address={peer_id:p.peer_id,actor_id:p.sender_id};
+        if(p.pending&&!action)return;
+        if(action){
+          try{await relay(ctx,address,action,{list_id:p.list_id,grant_id:p.invitation_id});}
+          catch(error){if([403,404].includes(error.status)){items.delete(item.id);draw();}throw error;}
+          if(!item.read){item.read=true;unread=Math.max(0,unread-1);badge();}
+          p.pending=false;
+          if(action==='decline'){items.delete(item.id);draw();return;}
+        }else await mark(item);
+        dialog?.querySelector('.modal-close')?.click();
+        ctx.state.tasksFocusList=externalListId(address,p.list_id);
+        return ctx.navigate('tasks');
+      }
       if(item.kind==='task_invitation'&&action){await ctx.api('/task-lists/'+encodeURIComponent(item.payload.list_id)+'/invitations/'+encodeURIComponent(item.payload.invitation_id)+(action==='accept'?'/accept':''),action==='accept'?'POST':'DELETE');item.payload.pending=false;await mark(item);draw();document.dispatchEvent(new Event('drg-inbox-change'));document.dispatchEvent(new Event('drg-task-lists-change'));return;}
       if(item.kind==='task_invitation'&&item.payload.pending){return;}
       if(item.kind==='task_invitation'){await mark(item);dialog?.querySelector('.modal-close')?.click();ctx.state.tasksFocusList=item.payload.list_id;return ctx.navigate('tasks');}
@@ -77,6 +93,11 @@ function createInbox(initial){
     unread=data.unread;cursor=Math.max(cursor,data.cursor||0);
     for(const [sid,mid] of Object.entries(data.message_reads||{}))if(Number.isSafeInteger(mid)&&mid>=0)reads[sid]=Math.max(reads[sid]||0,mid);
     for(const item of data.items||[]){applyMessageReads([item],reads);items.set(item.id,item);if(announceNew&&!item.read&&!seen.has(item.id))announce(item);seen.add(item.id);}
+    if(data.list_invitations)for(const [id,item] of items)if(item.kind==='federated_task_invitation'){
+      const state=data.list_invitations[id];
+      if(state){item.payload.pending=state.pending;item.read=state.read;}
+      else items.delete(id);
+    }
     applyMessageReads(items.values(),reads);syncDeliveredReads(uid,reads);
     for(const [sid,id] of Object.entries(data.chat_cleared||{}))cleared.set(sid,Math.max(id,cleared.get(sid)||0));
     for(const [id,item] of items)if(item.kind==='message'&&item.payload.message_id<=(cleared.get(item.payload.space_id)||0))items.delete(id);
@@ -90,8 +111,9 @@ function createInbox(initial){
     renderMarkup(host,[...items.values()].sort((a,b)=>b.id-a.id).filter(item=>filter!=='unread'||!item.read).map(item=>{
       const day=groupDay(item.created),heading=day===previousDay?'':`<h3 class="inbox-day">${esc(day)}</h3>`;previousDay=day;
       const who=item.payload.actor_profile?personName(item.payload.actor_profile):item.payload.actor;
+      const source=item.kind==='federated_task_invitation'?externalLabel(item.payload):item.payload.space_name;
       const title=['message','family_message','federation_message','call','mention'].includes(item.kind)&&who?who:titles[item.kind]||tText("notifications:notification");
-      return `${heading}<article class="inbox-item ${item.read?'':'unread'}" data-inbox-id="${item.id}">${visual(item)}<div class="inbox-event-body"><button data-event-open="${item.id}" class="inbox-open"><span class="inbox-event-heading"><strong>${esc(title)}</strong><time datetime="${new Date(item.created*1000).toISOString()}" title="${esc(date(item.created))}">${new Date(item.created*1000).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit'})}</time></span>${item.payload.space_name?`<small class="inbox-source">${esc(item.payload.space_name)}</small>`:''}<span>${esc(['message','family_message','federation_message'].includes(item.kind)?item.payload.preview||tText("notifications:openConversation"):description(item))}</span></button>${['invitation','task_invitation'].includes(item.kind)&&item.payload.pending?`<div class="inbox-actions"><button class="primary compact" data-inbox-accept="${item.id}">${tHtml("notifications:accept")}</button><button class="secondary compact" data-inbox-decline="${item.id}">${tHtml("notifications:decline")}</button></div>`:''}</div><button class="icon-btn inbox-remove" data-event-remove="${item.id}" aria-label="${tHtml("notifications:deleteNotification")}">×</button>${item.read?'':`<span class="inbox-unread-dot" aria-label="${tHtml("notifications:unread2")}"></span>`}</article>`;
+      return `${heading}<article class="inbox-item ${item.read?'':'unread'}" data-inbox-id="${item.id}">${visual(item)}<div class="inbox-event-body"><button data-event-open="${item.id}" class="inbox-open"><span class="inbox-event-heading"><strong>${esc(title)}</strong><time datetime="${new Date(item.created*1000).toISOString()}" title="${esc(date(item.created))}">${new Date(item.created*1000).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit'})}</time></span>${source?`<small class="inbox-source">${esc(source)}</small>`:''}<span>${esc(['message','family_message','federation_message'].includes(item.kind)?item.payload.preview||tText("notifications:openConversation"):description(item))}</span></button>${['invitation','task_invitation','federated_task_invitation'].includes(item.kind)&&item.payload.pending?`<div class="inbox-actions"><button class="primary compact" data-inbox-accept="${item.id}">${tHtml("notifications:accept")}</button><button class="secondary compact" data-inbox-decline="${item.id}">${tHtml("notifications:decline")}</button></div>`:''}</div><button class="icon-btn inbox-remove" data-event-remove="${item.id}" aria-label="${tHtml("notifications:deleteNotification")}">×</button>${item.read?'':`<span class="inbox-unread-dot" aria-label="${tHtml("notifications:unread2")}"></span>`}</article>`;
     }).join('')||`<div class="inbox-empty">${inboxIcon}<strong>${filter==='unread'?tText("notifications:allRead"):tText("notifications:noNotificationsYet")}</strong><span>${tHtml("notifications:messagesInvitationsAndAccountEventsWillAppearHere")}</span></div>`);
     avatars.hydrate(host);
     dialog.querySelectorAll('[data-inbox-filter]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.inboxFilter===filter)));

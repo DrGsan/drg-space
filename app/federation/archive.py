@@ -84,6 +84,10 @@ def reset_after_restore(c, now):
     c.execute('DELETE FROM app_settings WHERE key LIKE ?', (PENDING+'%',))
     from .reminders import clear_pending
     clear_pending(c)
+    from .task_lists import PREFIX as TASK_LISTS
+    c.execute('DELETE FROM app_settings WHERE key LIKE ?',(TASK_LISTS+'%',))
+    from .task_list_notices import clear as clear_list_notices
+    clear_list_notices(c)
     for table in ('federation_replay','federation_challenges','federation_events','federation_upload_chunks','federation_uploads','federation_revocations'):
         c.execute('DELETE FROM '+table)
     from .calls import reset_federated_calls_after_restore

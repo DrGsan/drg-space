@@ -246,6 +246,11 @@ class Connection:
         self.realtime_dirty=False
         self.realtime_room=None
 
+    def lock_user(self, uid):
+        """Serialize owner-scoped writes. SQLite callers already hold BEGIN IMMEDIATE."""
+        if self.backend.kind == 'postgres':
+            self.raw.execute('SELECT id FROM users WHERE id=%s FOR UPDATE', (uid,))
+
     def execute(self,query,parameters=()):
         if self.quota_guard or self.quota_disabled:return self._execute(query,parameters)
         from app import quota

@@ -2,6 +2,7 @@
   "federatedAttachmentSize": "Choose a file up to 50 MB with content.",
   "federatedAttachmentIncomplete": "The file didn’t upload completely. Try again.",
   "federatedAttachmentMissing": "This attachment is no longer available.",
+  "externalFriend": "External friend",
   "invalidProtectedData": "Invalid protected data.",
   "nonNumericValueInProtectedRequest": "Non-numeric value in protected request.",
   "unsupportedProtectedRequestData": "Unsupported protected request data.",

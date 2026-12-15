@@ -33,7 +33,14 @@ def test_batch_matches_individual_profiles_session_expiry_and_history(databases,
         for history in [False, True]:
             expected = [actor(c, uid, stamp, include_history=history) for uid in requested]
             counted = Counted(c)
-            assert actors(counted, requested, stamp, include_history=history) == expected
+            actual = actors(counted, requested, stamp, include_history=history)
+            assert actual == expected
+            assert [person['id'] for person in actual] == requested
+            assert {person['id'] for person in actual if person['online']} == {'1','2','6'}
+            for uid,age in zip(ids,ages):
+                visible = age is not None and (history or age < 86400)
+                assert actual[requested.index(uid)]['last_seen'] == (stamp-age if visible else None)
+            assert actual[requested.index('deleted')]['avatar_url'] is None
             assert counted.count <= 2
         assert actors(Counted(c), [], stamp) == []
         assert expected[requested.index('1')]['avatar_url'].endswith('?v=saved-image')

@@ -2,6 +2,7 @@
 from app.i18n import message as localized_message
 import asyncio
 import hashlib
+from itertools import batched
 import json
 import secrets
 import time
@@ -30,38 +31,79 @@ def notify(c,uid,kind,payload,stamp):
         from app.web_push import enqueue
         enqueue(c,uid,cursor.lastrowid,stamp)
     c.execute('DELETE FROM notifications WHERE user_id=? AND id NOT IN (SELECT id FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 1000)',(uid,uid))
+    return cursor.lastrowid
 
 def connected(c,a,b,stamp=None):
     stamp=stamp if stamp is not None else int(time.time())
     return a==b or bool(c.execute('SELECT 1 FROM space_members a JOIN space_members b ON b.space_id=a.space_id WHERE a.user_id=? AND b.user_id=?',(a,b)).fetchone()) or bool(c.execute('SELECT 1 FROM social_requests WHERE expires>? AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))',(stamp,a,b,b,a)).fetchone())
 
-def presence(c,uid,stamp,*,include_history=False):
-    row=c.execute('SELECT last_seen FROM user_presence WHERE user_id=?',(uid,)).fetchone()
-    age=max(0,stamp-row[0]) if row else None
-    active = c.execute("SELECT 1 FROM session_presence p JOIN sessions s ON s.token=p.session_token WHERE s.user_id=? AND s.stage='full' AND s.expires>? AND p.last_seen>? LIMIT 1",(uid,stamp,stamp-90)).fetchone() if age is not None and age<90 else None
-    return {'online':bool(active),'last_seen':row[0] if row and (include_history or age<86400) else None}
-
 def actor(c,uid,stamp,*,include_history=False):
-    row=c.execute('SELECT id,login,settings FROM users WHERE id=?',(uid,)).fetchone()
-    if not row:return {'id':uid,'login':'Удалённый пользователь','avatar_url':None,'online':False,'last_seen':None}
-    profile=json.loads(row['settings']).get('profile',{});aid=profile.get('avatar_id') or profile.get('avatar_preset')
-    return {'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '', 'avatar_preset':profile.get('avatar_preset'), 'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,**presence(c,uid,stamp,include_history=include_history)}
+    return actors(c,[uid],stamp,include_history=include_history)[0]
+
 
 def actors(c,uids,stamp,*,include_history=False):
-    """Same private payload as actor(), with bounded batches instead of N+1 SQL."""
-    uids=list(uids);result={}
-    for start in range(0,len(uids),200):
-        batch=uids[start:start+200];marks=','.join('?' for _ in batch)
-        rows=c.execute('SELECT u.id,u.login,u.settings,p.last_seen FROM users u LEFT JOIN user_presence p ON p.user_id=u.id WHERE u.id IN ('+marks+')',tuple(batch)).fetchall()
-        active={row[0] for row in c.execute("SELECT DISTINCT s.user_id FROM session_presence p JOIN sessions s ON s.token=p.session_token WHERE s.user_id IN ("+marks+") AND s.stage='full' AND s.expires>? AND p.last_seen>?",(*batch,stamp,stamp-90))}
+    """Load each profile once, retaining the requested order and missing users."""
+    uids = list(uids)
+    result = {}
+    for batch in batched(dict.fromkeys(uids),200):
+        marks = ','.join('?' for _ in batch)
+        rows = c.execute(
+            'SELECT u.id,u.login,u.settings,p.last_seen FROM users u '
+            'LEFT JOIN user_presence p ON p.user_id=u.id WHERE u.id IN ('+marks+')',batch
+        ).fetchall()
+        active = set()
+        if any(row['last_seen'] is not None and row['last_seen']>stamp-90 for row in rows):
+            active = {row[0] for row in c.execute(
+                "SELECT DISTINCT s.user_id FROM session_presence p JOIN sessions s ON s.token=p.session_token "
+                "WHERE s.user_id IN ("+marks+") AND s.stage='full' AND s.expires>? AND p.last_seen>?",
+                (*batch,stamp,stamp-90))}
         for row in rows:
-            uid=row['id'];seen=row['last_seen'];age=max(0,stamp-seen) if seen is not None else None
-            profile=json.loads(row['settings']).get('profile',{});aid=profile.get('avatar_id') or profile.get('avatar_preset')
-            result[uid]={'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '',
-                         'avatar_preset':profile.get('avatar_preset'),'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,
-                         'online':age is not None and age<90 and uid in active,
-                         'last_seen':seen if seen is not None and (include_history or age<86400) else None}
+            uid,seen = row['id'],row['last_seen']
+            profile = json.loads(row['settings']).get('profile',{})
+            aid = profile.get('avatar_id') or profile.get('avatar_preset')
+            result[uid] = {
+                'id':uid,'login':row['login'],'display_name':profile.get('display_name') or '',
+                'avatar_preset':profile.get('avatar_preset'),'avatar_url':f'/api/users/{uid}/avatar?v={aid}' if aid else None,
+                'online':seen is not None and seen>stamp-90 and uid in active,
+                'last_seen':seen if seen is not None and (include_history or seen>stamp-86400) else None,
+            }
     return [result.get(uid,{'id':uid,'login':'Удалённый пользователь','avatar_url':None,'online':False,'last_seen':None}) for uid in uids]
+
+
+def live_messages(c, ids, stamp):
+    """The inbox and read receipts must agree about expired and deleted messages."""
+    from app.chat_storage import cutoff
+    for batch in batched(ids,256):
+        marks = ','.join('?' for _ in batch)
+        yield from c.execute('SELECT id,space_id,created,expires FROM messages WHERE id IN ('+marks+') '
+                             'AND created>? AND (expires=0 OR expires>?)',(*batch,cutoff(stamp),stamp))
+
+
+def mark_chat_read(c, uid, sid, through, stamp):
+    # The payload is encrypted. Narrow the candidates before looking up live messages.
+    candidates = {}
+    for row in c.execute("SELECT id,payload FROM notifications WHERE user_id=? AND kind='message' "
+                         "AND read=0 AND created>?",(uid,stamp-RETENTION)):
+        raw = row['payload']
+        # A plain JSON string must contain the room ID verbatim. Escapes can
+        # spell the same ID differently, and preview text alone is never proof.
+        if sid not in raw and '\\' not in raw:
+            continue
+        payload = json.loads(raw)
+        if not isinstance(payload,dict) or payload.get('space_id')!=sid:
+            continue
+        mid = payload.get('message_id')
+        if type(mid) is int and 0<mid<=through:
+            candidates.setdefault(mid,[]).append(row['id'])
+    ids = [nid for message in live_messages(c,candidates,stamp) if message['space_id']==sid
+           for nid in candidates[message['id']]]
+    changed = 0
+    for batch in batched(ids,256):
+        marks = ','.join('?' for _ in batch)
+        changed += c.execute("UPDATE notifications SET read=1 WHERE user_id=? AND kind='message' "
+                             "AND read=0 AND id IN ("+marks+")",(uid,*batch)).rowcount
+    return changed
+
 
 class InboxView:
     """One transaction's access snapshot; counting never builds UI previews."""
@@ -70,20 +112,41 @@ class InboxView:
         self.members=members if members is not None else {r[0] for r in c.execute('SELECT space_id FROM space_members WHERE user_id=?',(uid,))}
         self.user=c.execute('SELECT role,settings FROM users WHERE id=?',(uid,)).fetchone()
         self.settings=json.loads(self.user['settings']) if self.user else {}
-        self.messages={};self.pending={};self.notes={};self.actors={}
+        self.messages={};self.pending={};self.notes={};self.list_notices={}
         self.next_expiry=stamp+30
 
-    def prime(self,rows):
+    def permitted_rows(self,rows):
+        """Parse each payload once. Only look up rooms the viewer belongs to."""
         from app.chat_storage import cutoff
-        ids={json.loads(r['payload']).get('message_id') for r in rows if r['kind']=='message'}
-        ids={mid for mid in ids if type(mid) is int and mid not in self.messages}
-        for mid in ids:self.messages[mid]=None
-        ids=list(ids)
-        for start in range(0,len(ids),256):
-            batch=ids[start:start+256]
-            for r in self.c.execute('SELECT id,space_id,created,expires FROM messages WHERE id IN ('+','.join('?' for _ in batch)+') AND created>? AND (expires=0 OR expires>?)',(*batch,cutoff(self.stamp),self.stamp)):
-                self.messages[r['id']]=dict(r)
-                if r['created']<=cutoff(self.stamp+CACHE_SECONDS):self.next_expiry=min(self.next_expiry,self.stamp+1)
+        from app.workspace_lifecycle import DELETE_PREFIX
+        decoded=[]
+        rooms=set()
+        for row in rows:
+            data=json.loads(row['payload'])
+            if row['kind'] in ('message','call'):
+                sid=data.get('space_id')
+                if sid not in self.members:continue
+                if sid not in self.pending:rooms.add(sid)
+            decoded.append((row,data))
+        for batch in batched(rooms,256):
+            keys=tuple(DELETE_PREFIX+sid for sid in batch)
+            marks=','.join('?' for _ in keys)
+            self.pending.update(dict.fromkeys(batch))
+            for key,value in self.c.execute('SELECT key,value FROM app_settings WHERE key IN ('+marks+')',keys):
+                self.pending[key[len(DELETE_PREFIX):]]=json.loads(value)
+        ids=set()
+        for row,data in decoded:
+            if row['kind']!='message' or self.pending[data['space_id']]:continue
+            mid=data.get('message_id')
+            if type(mid) is int and mid not in self.messages:ids.add(mid)
+        if ids:
+            self.messages.update(dict.fromkeys(ids))
+            near_cutoff=cutoff(self.stamp+CACHE_SECONDS)
+            for message in live_messages(self.c,ids,self.stamp):
+                self.messages[message['id']]=message
+                if message['created']<=near_cutoff:self.next_expiry=min(self.next_expiry,self.stamp+1)
+        for row,data in decoded:
+            if self.permitted(row,data):yield row,data
 
     def permitted(self,row,data):
         c,uid,stamp=self.c,self.uid,self.stamp
@@ -107,16 +170,18 @@ class InboxView:
         if kind=='federation_message':
             from app.federation.messages import notice_message
             if not notice_message(c,uid,data,stamp):return False
-        if kind in ('message','call'):
-            if sid not in self.members:return False
-            if sid not in self.pending:
-                from app.workspace_lifecycle import pending
-                self.pending[sid]=pending(c,sid)
-            if self.pending[sid]:return False
+        if kind=='federated_task_invitation':
+            from app.federation.task_list_notices import visible
+            key = tuple(data.get(field,'') for field in ('peer_id','sender_id','invitation_id','list_id'))
+            if not all(isinstance(value,str) for value in key):return False
+            if key not in self.list_notices:self.list_notices[key]=visible(c,uid,data,stamp,self.settings)
+            notice=self.list_notices[key]
+            if not notice:return False
+            self.next_expiry=min(self.next_expiry,notice[0]['expires'])
+        if kind in ('message','call') and (sid not in self.members or self.pending[sid]):return False
         if kind=='message':
             mid=data.get('message_id')
             if type(mid) is not int:return False
-            if mid not in self.messages:self.prime([row])
             message=self.messages.get(mid)
             if not message or message['space_id']!=sid:return False
             if message['expires']:self.next_expiry=min(self.next_expiry,message['expires'])
@@ -132,17 +197,19 @@ class InboxView:
         self.next_expiry=min(self.next_expiry,row['created']+RETENTION)
         return True
 
-    def render(self,row):
-        data=json.loads(row['payload'])
-        if not self.permitted(row,data):return None
+    def render_page(self,rows):
+        permitted=list(self.permitted_rows(rows))
+        ids={data['actor_id'] for _,data in permitted if data.get('actor_id')}
+        profiles={profile['id']:profile for profile in actors(self.c,ids,self.stamp)}
+        return [self.render(row,data,profiles) for row,data in permitted]
+
+    def render(self,row,data,profiles):
         item=dict(row);item['payload']=data
         if data.get('preview') and data.get('space_id') and '@' in data['preview']:
             from app.people_names import mention_text,names
             if names(self.settings):data['preview']=mention_text(self.c,self.uid,data['space_id'],data['preview'])
         if data.get('actor_id'):
-            aid=data['actor_id']
-            if aid not in self.actors:self.actors[aid]=actor(self.c,aid,self.stamp)
-            data['actor_profile']=self.actors[aid]
+            data['actor_profile']=profiles[data['actor_id']]
         if row['kind']=='message':
             expiry=self.messages[data['message_id']]['expires']
             if expiry:item['expires']=expiry
@@ -152,6 +219,12 @@ class InboxView:
             from app.task_invitations import get
             invitation=get(self.c,data.get('list_id',''),data.get('invitation_id',''),self.stamp)
             data['pending']=bool(invitation and invitation['recipient_id']==self.uid)
+        if row['kind']=='federated_task_invitation':
+            from app.federation.task_lists import person
+            notice,origin=self.list_notices[tuple(data[key] for key in ('peer_id','sender_id','invitation_id','list_id'))]
+            data.update(pending=notice['status']=='pending',origin=origin,
+                        actor_profile=person(self.c,self.uid,data['peer_id'],data['sender_id'],origin))
+            item['expires']=notice['expires']
         if row['kind']=='tracker_invitation':
             data['pending']=bool(self.c.execute("SELECT 1 FROM tracker_members WHERE project_id=? AND actor_id=? AND peer_id='' AND state='pending'",(data.get('project_id',''),self.uid)).fetchone())
         from app.chat_notifications import mute_until
@@ -161,26 +234,44 @@ class InboxView:
         return item
 
 
+    def counter_lookup(self):
+        cache=getattr(getattr(self.c,'backend',None),'redis_cache',None)
+        if not cache or self.c.realtime_dirty:return None,None
+        scope=hashlib.sha256(json.dumps([self.settings,self.user['role'] if self.user else None,sorted(self.members)],sort_keys=True).encode()).hexdigest()
+        return cache.lookup('inbox-unread',self.uid,self.stamp,scope=scope)
+
+    def count(self,lookup,rows=(),items=()):
+        ticket,hit=lookup
+        if hit is not None:
+            count,deadline=hit
+            self.next_expiry=min(self.next_expiry,deadline)
+            return count
+        oldest=self.stamp-RETENTION
+        count=sum(not item['read'] and item['created']>oldest for item in items)
+        query='SELECT kind,payload,created FROM notifications WHERE user_id=? AND read=0 AND created>?'
+        args=(self.uid,oldest)
+        if rows:
+            # The page is contiguous in this user's ID order, even when some
+            # rows were hidden. Neither those nor visible rows need decrypting again.
+            bounds=sorted((rows[0]['id'],rows[-1]['id']))
+            query+=' AND (id<? OR id>?)'
+            args+=tuple(bounds)
+        for batch in batched(self.c.execute(query,args),256):
+            count+=sum(1 for _ in self.permitted_rows(batch))
+        if ticket is not None and not self.c.realtime_dirty:
+            self.c.backend.redis_cache.put(ticket,count,self.next_expiry,self.stamp)
+        return count
+
+
 def visible(c,row,uid,members=None,stamp=None):
-    return InboxView(c,uid,stamp if stamp is not None else int(time.time()),members).render(row)
+    view=InboxView(c,uid,stamp if stamp is not None else int(time.time()),members)
+    items=view.render_page([row])
+    return items[0] if items else None
 
 
 def unread_count(c,uid,stamp,members=None,*,view=None):
     view=view or InboxView(c,uid,stamp,members)
-    cache=getattr(getattr(c,'backend',None),'redis_cache',None)
-    ticket=None
-    if cache and not c.realtime_dirty:
-        scope=hashlib.sha256(json.dumps([view.settings,view.user['role'] if view.user else None,sorted(view.members)],sort_keys=True).encode()).hexdigest()
-        ticket,hit=cache.lookup('inbox-unread',uid,stamp,scope=scope)
-        if hit is not None:
-            count,deadline=hit
-            view.next_expiry=min(view.next_expiry,deadline)
-            return count
-    rows=c.execute('SELECT kind,payload,created FROM notifications WHERE user_id=? AND read=0 AND created>?',(uid,stamp-RETENTION)).fetchall()
-    view.prime(rows)
-    count=sum(view.permitted(row,json.loads(row['payload'])) for row in rows)
-    if cache and not c.realtime_dirty:cache.put(ticket,count,view.next_expiry,stamp)
-    return count
+    return view.count(view.counter_lookup())
 
 def foreground_chat_users(c,uids,stamp,coordinator):
     users=set(uids)
@@ -216,10 +307,12 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
             'LEFT JOIN chat_reads r ON r.space_id=m.space_id AND r.user_id=m.user_id WHERE m.user_id=?',(uid,)
         ).fetchall()
         members={row['space_id'] for row in rooms}
+        view=InboxView(c,uid,now(),members)
+        # Take a generation ticket before any page data contributes to a cached count.
+        lookup=view.counter_lookup()
         rows=c.execute('SELECT * FROM notifications WHERE user_id=? AND (? IS NULL OR id>?) AND (? IS NULL OR id<?) ORDER BY id '+('ASC' if after is not None else 'DESC')+' LIMIT 100',(uid,after,after,before,before)).fetchall()
-        view=InboxView(c,uid,now(),members);view.prime(rows)
-        items=[item for row in rows if (item:=view.render(row)) is not None]
-        unread=unread_count(c,uid,view.stamp,members,view=view)
+        items=view.render_page(rows)
+        unread=view.count(lookup,rows,items)
         if after is None and before is not None:
             cursor=c.execute('SELECT COALESCE(MAX(id),0) FROM notifications WHERE user_id=?',(uid,)).fetchone()[0]
         else:
@@ -229,7 +322,15 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
         for sid,mid in cleared.items():reads[sid]=max(reads.get(sid,0),mid)
         from app.modules.family_photo_events import read_map,has_access
         reads.update({'telegram:'+gid:mid for gid,mid in read_map(view.settings).items() if view.user and has_access(view.settings,view.user['role'],gid)})
-        result={'items':items,'unread':unread,'cursor':cursor,'more':len(rows)==100,'chat_cleared':cleared,'message_reads':reads}
+        list_invitations={}
+        for row in c.execute("SELECT id,kind,payload,read,created FROM notifications WHERE user_id=? "
+                             "AND kind='federated_task_invitation' AND created>?",(uid,view.stamp-RETENTION)):
+            data=json.loads(row['payload'])
+            if view.permitted(row,data):
+                notice,_=view.list_notices[tuple(data[key] for key in ('peer_id','sender_id','invitation_id','list_id'))]
+                list_invitations[str(row['id'])]={'pending':notice['status']=='pending','read':bool(row['read'])}
+        result={'items':items,'unread':unread,'cursor':cursor,'more':len(rows)==100,'chat_cleared':cleared,
+                'message_reads':reads,'list_invitations':list_invitations}
         return result,view.next_expiry,members
 
     def live_snapshot(uid,after=None,*,chat=False):
@@ -360,7 +461,9 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
                 dirty.clear()
                 initial,next_refresh,chat_cursor,calls_cursor,members=await blocking(live_snapshot,s['user_id'],chat=True)
                 update_room_keys(members)
-            cursor=initial['cursor'];unread=initial['unread'];cleared=initial['chat_cleared'];reads=initial['message_reads'];await ws.send_json({'type':'ready','call_events':True,**initial})
+            cursor=initial['cursor'];unread=initial['unread'];cleared=initial['chat_cleared'];reads=initial['message_reads']
+            list_invitations=initial['list_invitations']
+            await ws.send_json({'type':'ready','call_events':True,**initial})
             receiver=asyncio.create_task(ws.receive_text())
             waker=asyncio.create_task(dirty.wait())
             while True:
@@ -402,9 +505,11 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
                     await ws.send_json({'type':'chat_changed'})
                     chat_cursor=latest
                 cursor=updates['cursor']
-                if updates['items'] or updates['unread']!=unread or updates['chat_cleared']!=cleared or updates['message_reads']!=reads:
+                if (updates['items'] or updates['unread']!=unread or updates['chat_cleared']!=cleared
+                        or updates['message_reads']!=reads or updates['list_invitations']!=list_invitations):
                     await ws.send_json({'type':'notifications',**updates})
                 unread=updates['unread'];cleared=updates['chat_cleared'];reads=updates['message_reads']
+                list_invitations=updates['list_invitations']
                 if updates['more']:dirty.set()
         except (HTTPError,ValueError,TypeError,asyncio.TimeoutError):
             with suppress(RuntimeError,WebSocketDisconnect):await ws.close(code=4401 if accepted else 4403)

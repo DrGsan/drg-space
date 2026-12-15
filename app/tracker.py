@@ -200,8 +200,8 @@ def serialize_group(c,row,detail=False):
 
 def lock_owner(c,uid):
     # Keys are encrypted, so their owner-scoped uniqueness is checked while
-    # holding this row lock. SQLite already has BEGIN IMMEDIATE at the boundary.
-    if c.backend.kind=='postgres':c.raw.execute('SELECT id FROM users WHERE id=%s FOR UPDATE',(uid,))
+    # holding this row lock.
+    c.lock_user(uid)
 
 
 def lock_project(c,pid):

@@ -126,6 +126,8 @@ class Backups:
             target.execute('DELETE FROM app_settings WHERE key LIKE ?', (DIRECTORY_PENDING+'%',))
             from app.federation.reminders import clear_pending
             clear_pending(target)
+            from app.federation.task_list_notices import clear as clear_list_notices
+            clear_list_notices(target)
             from app.federation.calls import reset_federated_calls_after_restore
             reset_federated_calls_after_restore(target,self.now())
             target.execute("DELETE FROM app_settings WHERE key LIKE ? OR key LIKE ? OR key=?",('passkey:challenge:%','admin-access:%',MISSING_KEY))

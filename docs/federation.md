@@ -27,3 +27,9 @@ Revocation immediately invalidates the grant revision on the source. Subsequent 
 Acceptance requires two independent installations, both directions, a non-recipient on a trusted peer, direct-link tests, quota checks, interruption and recovery, and revocation during and after a download. Drive sharing under this contract is a future implementation step.
 
 Keep federation identities, private keys and working data with the existing volume. Do not copy another installation's identity into a new independent server. Backups are governed by the same schema/key compatibility requirements as the rest of the application.
+
+## Reminder lists
+
+Use the list's existing participant form to invite a local friend or an external friend. The recipient accepts the invitation before reading the contents. The list and reminders are stored on the owner’s server, and accepted participants can add, edit, complete, reorder and delete reminders in the list. The owner manages the list and can revoke access. Each request checks current friendship, the exact list and the invitation used to join it.
+
+Invitations appear in the web notification inbox, with the sender’s server shown for an external friend. Accept or decline there. If the other server is temporarily unavailable, Space retries delivery until the invitation expires. The owner’s server applies a withdrawal immediately and removes the inbox action on the other server when delivery resumes.

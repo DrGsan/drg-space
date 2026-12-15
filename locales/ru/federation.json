@@ -2,6 +2,7 @@
   "federatedAttachmentSize": "Выберите непустой файл размером до 50 МБ.",
   "federatedAttachmentIncomplete": "Файл загрузился не полностью. Попробуйте ещё раз.",
   "federatedAttachmentMissing": "Это вложение больше недоступно.",
+  "externalFriend": "Внешний друг",
   "invalidProtectedData": "Некорректные защищённые данные.",
   "nonNumericValueInProtectedRequest": "Нечисловое значение в защищённом запросе.",
   "unsupportedProtectedRequestData": "Неподдерживаемые данные защищённого запроса.",

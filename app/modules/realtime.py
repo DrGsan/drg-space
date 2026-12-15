@@ -1,7 +1,7 @@
 """Authenticated, bounded WebSocket rooms and optional durable chat."""
 from app.i18n import message as localized_message
-from app.modules.family_avatars import avatar_url
-from app.space_profiles import templates
+from itertools import batched
+from app.chat_notifications import mute_until
 from app.workspace_management import is_manager
 import asyncio, base64, json, secrets
 from contextlib import suppress
@@ -10,10 +10,10 @@ from weakref import WeakValueDictionary
 from typing import Annotated
 from app.http import Router, Request, WebSocket, WebSocketDisconnect, HTTPError, Query
 from pydantic import BaseModel, Field, ConfigDict, StrictBool
-from app.notifications import notify,actor,foreground_chat_users,RETENTION as NOTIFICATION_RETENTION
+from app.notifications import notify,actor,foreground_chat_users,mark_chat_read
 from app.chat_storage import cutoff,encode,decode,envelope,serial_message,serial_messages,attachment_room,MAX_ATTACHMENT,DRAFT_SECONDS,EDIT_SECONDS,ATTACHMENT_PATTERN,CHAT_TIMERS,retire,history_version,HISTORY_VERSION_PREFIX,deletion_key
 from app.collaboration import MAX_STATE, load_doc, project, links_ok
-from app.modules.social import note_access, space_access
+from app.modules.social import member_spaces, note_access, shared_members, space_access
 from app.modules.notion import require_role
 from app.multiprocess import PeerCollision, PeerLimit, PeerSuperseded, room_signal
 from app.redis_cache import CACHE_SECONDS
@@ -218,58 +218,79 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
     def saved_preferences(settings,members):
         value=settings.get('chat',{});value=value if isinstance(value,dict) else {}
         return {key:list(dict.fromkeys(sid for sid in value.get(key,[]) if isinstance(sid,str) and sid in members)) if isinstance(value.get(key,[]),list) else [] for key in ('favorites','pinned')}
-    def unread_messages(c,uid):
-        result=[]
-        for row in c.execute("SELECT id,payload FROM notifications WHERE user_id=? AND kind='message' AND read=0 AND created>?",(uid,now()-NOTIFICATION_RETENTION)):
-            payload=json.loads(row['payload'])
-            if isinstance(payload,dict) and isinstance(payload.get('space_id'),str) and type(payload.get('message_id')) is int and c.execute('SELECT 1 FROM messages WHERE id=? AND space_id=? AND created>? AND (expires=0 OR expires>?)',(payload['message_id'],payload['space_id'],cutoff(now()),now())).fetchone():result.append((row['id'],payload['space_id'],payload['message_id']))
-        return result
+    def unread_by_room(c,uid,stamp):
+        # The bell can be muted or cleared independently of chat read receipts.
+        return c.execute("""
+            SELECT m.space_id,COUNT(*) AS unread,MIN(m.created) AS oldest,MIN(NULLIF(m.expires,0)) AS expiry
+            FROM messages m JOIN space_members sm ON sm.space_id=m.space_id
+            LEFT JOIN chat_reads r ON r.space_id=m.space_id AND r.user_id=sm.user_id
+            WHERE sm.user_id=? AND m.sender_id!=? AND m.id>COALESCE(r.message_id,0)
+              AND m.created>=sm.created AND m.created>? AND (m.expires=0 OR m.expires>?)
+            GROUP BY m.space_id
+        """,(uid,uid,cutoff(stamp),stamp))
+
+    def last_messages(c,uid,spaces,stamp):
+        # One indexed lookup per room within each query, including rooms whose latest message expired.
+        previews = {}
+        rooms = {item['id']:item for item in spaces if not item['deletion']}
+        for batch in batched(rooms,200):
+            marks = ','.join('?' for _ in batch)
+            rows = c.execute(f"""
+                SELECT m.*,u.login AS sender FROM space_members sm
+                JOIN messages m ON m.id=(
+                    SELECT recent.id FROM messages recent WHERE recent.space_id=sm.space_id
+                    AND recent.created>? AND (recent.expires=0 OR recent.expires>?)
+                    ORDER BY recent.id DESC LIMIT 1
+                )
+                JOIN users u ON u.id=m.sender_id
+                WHERE sm.user_id=? AND sm.space_id IN ({marks})
+            """,(cutoff(stamp),stamp,uid,*batch)).fetchall()
+            for message in serial_messages(c,rows,stamp,chat_rooms=rooms):
+                previews[message['space_id']] = message
+        return previews
+
     @router.get('/api/chat/typing')
     async def typing(request:Request):
         s=guards('chat')(request);uid=s['user_id']
-        with db() as c:
-            allowed={r[0] for r in c.execute('SELECT space_id FROM space_members WHERE user_id=?',(uid,))}
-            members={sid:{r[0] for r in c.execute('SELECT user_id FROM space_members WHERE space_id=?',(sid,))} for sid in allowed}
         peers=await coordinator.peers('realtime') if coordinator else [{'room':room,'metadata':{'presence':p['presence']}} for room,group in rooms.items() for p in group]
-        result={}
-        for p in peers:
-            kind,sid=p['room'];state=live_presence(p['metadata'].get('presence'),'chat') if kind=='chat' else None
-            if sid in allowed and state and state.get('user',{}).get('id') in members[sid]-{uid}:result.setdefault(sid,[]).append(state)
+        typing_users = []
+        for peer in peers:
+            kind,sid = peer['room']
+            if kind!='chat':
+                continue
+            state = live_presence(peer['metadata'].get('presence'),'chat')
+            if state:
+                author = state.get('user',{}).get('id')
+                if author and author!=uid:
+                    typing_users.append((sid,author,state))
+        result = {}
+        if typing_users:
+            with db() as c:
+                allowed = {(r['space_id'],r['user_id']) for r in shared_members(c,uid)}
+            for sid,author,state in typing_users:
+                if (sid,author) in allowed:
+                    result.setdefault(sid,[]).append(state)
         return {'rooms':result,'server_time':now()}
     @router.get('/api/chat/rooms')
     async def chats(request:Request):
         s=guards('chat')(request);uid=s['user_id'];stamp=now()
         with db() as c:
-            spaces=c.execute('SELECT s.*,u.login AS owner_login FROM spaces s JOIN space_members m ON m.space_id=s.id JOIN users u ON u.id=s.owner_id WHERE m.user_id=?',(uid,)).fetchall()
-            member_ids={row['id'] for row in spaces};settings=json.loads(c.execute('SELECT settings FROM users WHERE id=?',(uid,)).fetchone()[0]);preferences=saved_preferences(settings,member_ids)
-            counts={sid:0 for sid in member_ids}
-            # Chat reads belong to the conversation, not to the bell. Suppressed
-            # alerts and "read all notifications" must not read another room.
-            for row in c.execute('SELECT m.space_id,COUNT(*) AS unread FROM messages m JOIN space_members sm ON sm.space_id=m.space_id LEFT JOIN chat_reads r ON r.space_id=m.space_id AND r.user_id=sm.user_id WHERE sm.user_id=? AND m.sender_id!=? AND m.id>COALESCE(r.message_id,0) AND m.created>=sm.created AND m.created>? AND (m.expires=0 OR m.expires>?) GROUP BY m.space_id',(uid,uid,cutoff(stamp),stamp)):
-                counts[row['space_id']]=row['unread']
-            items=[];profiles=templates(c)
-            for row in spaces:
-                item=dict(row);sid=item['id'];item['owner']=item.pop('owner_id')==uid
-                from app.workspace_lifecycle import pending
-                item['deletion']=pending(c,sid)
-                item['manage']=is_manager(c,sid,uid)
-                item['template']=profiles.get(sid,'family') if item['kind']=='family' else None
-                item['avatar_url']=avatar_url(c,sid) if item['kind']=='family' else None
-                item['members']=sorted([actor(c,member[0],stamp) for member in c.execute('SELECT user_id FROM space_members WHERE space_id=?',(sid,))],key=lambda member:member['login'])
-                if item['kind']=='friends':item['name']=next(((member.get('display_name') or member['login']) for member in item['members'] if member['id']!=uid),'Друг')
-                latest=c.execute('SELECT m.*,u.login AS sender FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.space_id=? AND m.created>? AND (m.expires=0 OR m.expires>?) ORDER BY m.id DESC LIMIT 1',(sid,cutoff(stamp),stamp)).fetchone()
-                item['last_message']=serial_message(c,latest,stamp)|{'sender_profile':actor(c,latest['sender_id'],stamp)} if latest else None
-                from app.chat_notifications import mute_until
-                item['mute_until']=mute_until(settings,sid,stamp)
-                item.update(unread=counts[sid],favorite=sid in preferences['favorites'],pinned=sid in preferences['pinned'])
-                if item.get('deletion'):item['last_message']=None;item['unread']=0;counts[sid]=0
-                items.append(item)
+            items = member_spaces(c,uid,stamp)
+            settings = json.loads(c.execute('SELECT settings FROM users WHERE id=?',(uid,)).fetchone()[0])
+            preferences = saved_preferences(settings,{item['id'] for item in items})
+            counts = {row['space_id']:row['unread'] for row in unread_by_room(c,uid,stamp)}
+            previews = last_messages(c,uid,items,stamp)
+            for item in items:
+                sid = item['id']
+                item.update(last_message=previews.get(sid),mute_until=mute_until(settings,sid,stamp),
+                            unread=0 if item['deletion'] else counts.get(sid,0),
+                            favorite=sid in preferences['favorites'],pinned=sid in preferences['pinned'])
             from app.federation.messages import catalog as federation_chat_catalog
             federation_enabled=c.execute("SELECT value FROM federation_metadata WHERE key='enabled'").fetchone()
             federated=federation_chat_catalog(c,uid,stamp) if federation_enabled and federation_enabled[0]=='true' else []
         items.sort(key=lambda item:(not item['pinned'],-(item['last_message']['created'] if item['last_message'] else item['created']),-(item['last_message']['id'] if item['last_message'] else 0),item['id']))
         # Loading ordinary conversations must never wait for the external archive.
-        return {'items':items,'unread':sum(counts.values())+sum(room['unread'] for room in federated),'federated':federated}
+        return {'items':items,'unread':sum(room['unread'] for room in items)+sum(room['unread'] for room in federated),'federated':federated}
     @router.get('/api/chat/unread')
     def unread(request:Request):
         s=guards('chat')(request);uid=s['user_id'];stamp=now()
@@ -281,7 +302,7 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
         with db() as c:
             from app.workspace_lifecycle import deletions
             removed=deletions(c)
-            counts=[dict(row) for row in c.execute('SELECT m.space_id,COUNT(*) AS unread,MIN(m.created) AS oldest,MIN(NULLIF(m.expires,0)) AS expiry FROM messages m JOIN space_members sm ON sm.space_id=m.space_id LEFT JOIN chat_reads r ON r.space_id=m.space_id AND r.user_id=sm.user_id WHERE sm.user_id=? AND m.sender_id!=? AND m.id>COALESCE(r.message_id,0) AND m.created>=sm.created AND m.created>? AND (m.expires=0 OR m.expires>?) GROUP BY m.space_id',(uid,uid,cutoff(stamp),stamp)) if row['space_id'] not in removed]
+            counts=[row for row in unread_by_room(c,uid,stamp) if row['space_id'] not in removed]
             count=sum(row['unread'] for row in counts)
         deadline=min((row['expiry'] for row in counts if row['expiry']),default=stamp+CACHE_SECONDS)
         if any(row['oldest']<=cutoff(stamp+CACHE_SECONDS) for row in counts):deadline=min(deadline,stamp+1)
@@ -293,11 +314,12 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
         with db() as c:
             c.execute('BEGIN IMMEDIATE');space_access(c,sid,s['user_id'],fail)
             if not c.execute('SELECT 1 FROM messages WHERE space_id=? AND id=? AND created>? AND (expires=0 OR expires>?)',(sid,data.message_id,cutoff(now()),now())).fetchone():fail(404,localized_message('theMessageIsNotAvailable'))
-            c.execute('INSERT INTO chat_reads(space_id,user_id,message_id) VALUES(?,?,?) ON CONFLICT(space_id,user_id) DO UPDATE SET message_id=CASE WHEN excluded.message_id>chat_reads.message_id THEN excluded.message_id ELSE chat_reads.message_id END',(sid,s['user_id'],data.message_id))
+            c.execute('INSERT INTO chat_reads(space_id,user_id,message_id) VALUES(?,?,?) '
+                      'ON CONFLICT(space_id,user_id) DO UPDATE SET message_id=excluded.message_id '
+                      'WHERE excluded.message_id>chat_reads.message_id',(sid,s['user_id'],data.message_id))
             reads=receipts(c,sid)
-            changed=0
-            for nid,space_id,mid in unread_messages(c,s['user_id']):
-                if space_id==sid and mid<=reads[s['user_id']]:changed+=c.execute('UPDATE notifications SET read=1 WHERE id=? AND user_id=?',(nid,s['user_id'])).rowcount
+            # A late notification may need marking even if the cursor did not move.
+            changed=mark_chat_read(c,s['user_id'],sid,reads[s['user_id']],now())
         await publish(('chat',sid),{'type':'reads','reads':reads})
         return {'ok':True,'read':changed}
     @router.put('/api/chat/{sid}/notifications')
@@ -385,9 +407,10 @@ def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,publi
             items=[];next_before=None;scanned=0
             for row in rows[:1000]:
                 scanned+=1;next_before=row['id']
-                if query in decode(row['body'])[0].casefold():items.append(serial_message(c,row,stamp)|{'sender_profile':actor(c,row['sender_id'],stamp)})
+                if query in decode(row['body'])[0].casefold():items.append(row)
                 if len(items)==100:break
             more=scanned<len(rows)
+            items=serial_messages(c,items,stamp)
         items.reverse()
         return {'items':items,'more':more,'next_before':next_before if more else None,'retention_cutoff':cutoff(stamp),'retention_months':3}
     @router.get('/api/chat/{sid}/messages')

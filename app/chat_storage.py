@@ -9,25 +9,29 @@ import json
 import mimetypes
 import re
 from datetime import datetime,timezone
+from itertools import batched
 
 MAX_ATTACHMENT=50*1024*1024
 DRAFT_SECONDS=86400
 EDIT_SECONDS=86400
 CHAT_TIMERS=(0,86400,604800,2592000)
 
+def mentioned_ids(members,text):
+    text=re.sub(r'https?://[^\s<>"\']+','',text,flags=re.I)
+    for row in members:
+        # Match the entire login, including leading dots or hyphens, but allow a final period.
+        if re.search(r'(?<![\w@])@'+re.escape(row['login'])+r'(?![\w@-]|\.[\w.-])',text,re.I):
+            yield row['id']
+
+
 def mentioned_members(c,sid,text,*,view=None):
     if view is not None:return view.mentions(sid,text)
     if '@' not in text:return []
     if not c.execute("SELECT 1 FROM spaces WHERE id=? AND kind='family'",(sid,)).fetchone():return []
-    from app.notifications import actor
+    from app.notifications import actors
     import time
-    text=re.sub(r'https?://[^\s<>"\']+','',text,flags=re.I)
-    members=[]
-    for row in c.execute('SELECT u.id,u.login FROM users u JOIN space_members m ON m.user_id=u.id WHERE m.space_id=?',(sid,)):
-        # Prefer the entire real username, including leading dots/hyphens.
-        # A sentence's trailing period is also a valid separator.
-        if re.search(r'(?<![\w@])@'+re.escape(row['login'])+r'(?![\w@-]|\.[\w.-])',text,re.I):members.append(actor(c,row['id'],int(time.time())))
-    return members
+    members=c.execute('SELECT u.id,u.login FROM users u JOIN space_members m ON m.user_id=u.id WHERE m.space_id=?',(sid,))
+    return actors(c,mentioned_ids(members,text),int(time.time()))
 
 
 PREFIX='\x1eDRG-CHAT-1\n'
@@ -104,40 +108,45 @@ def serial_message(c,row,stamp=None,*,view=None):
 
 class MessageView:
     """One authorized history read; never shared between transactions or users."""
-    def __init__(self,c,rows,stamp):
+    def __init__(self,c,rows,stamp,*,chat_rooms=None):
         from app.notifications import actors
         from app.reactions import key
         self.stamp=stamp;self.members={};self.references={};self.files={};self.reaction_values={}
         spaces=sorted({row['space_id'] for row in rows})
-        for batch in self.batches(spaces):
-            for row in c.execute('SELECT m.space_id,u.id,u.login,s.kind FROM space_members m JOIN users u ON u.id=m.user_id JOIN spaces s ON s.id=m.space_id WHERE m.space_id IN ('+self.marks(batch)+')',tuple(batch)):
-                self.members.setdefault(row['space_id'],[]).append(dict(row))
+        self.profiles={}
+        if chat_rooms is None:
+            for batch in batched(spaces,200):
+                for row in c.execute('SELECT m.space_id,u.id,u.login,s.kind FROM space_members m JOIN users u ON u.id=m.user_id JOIN spaces s ON s.id=m.space_id WHERE m.space_id IN ('+self.marks(batch)+')',tuple(batch)):
+                    self.members.setdefault(row['space_id'],[]).append(dict(row))
+        else:
+            # Room previews already have the public member profiles for this request.
+            for sid in spaces:
+                room=chat_rooms[sid]
+                self.members[sid]=[{'id':p['id'],'login':p['login'],'kind':room['kind']} for p in room['members']]
+                self.profiles.update((p['id'],p) for p in room['members'])
         keys=list({key(row['space_id'],row['id']) for row in rows})
-        for batch in self.batches(keys):
+        for batch in batched(keys,200):
             for row in c.execute('SELECT key,value FROM app_settings WHERE key IN ('+self.marks(batch)+')',tuple(batch)):
                 self.reaction_values[row['key']]=json.loads(row['value'])
         reply_ids=set();file_ids=set()
         for row in rows:
             _,files,reply=envelope(row['body']);file_ids.update(files)
             if reply is not None:reply_ids.add(reply)
-        for batch in self.batches(sorted(reply_ids)):
+        for batch in batched(sorted(reply_ids),200):
             for row in c.execute('SELECT m.id,m.space_id,m.body,m.sender_id,m.expires,u.login AS sender FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.id IN ('+self.marks(batch)+') AND m.space_id IN ('+self.marks(spaces)+') AND m.created>? AND (m.expires=0 OR m.expires>?)',(*batch,*spaces,cutoff(stamp),stamp)):
                 self.references[(row['space_id'],row['id'])]=row
         versions={}
         for row in rows:versions.setdefault(row['sender_id'],set()).add(row['id']+1)
         owners=' OR '.join('(f.user_id=? AND f.version IN ('+self.marks(values)+'))' for values in versions.values())
         owner_params=tuple(value for uid,values in versions.items() for value in (uid,*sorted(values)))
-        for batch in self.batches(sorted(file_ids)):
+        for batch in batched(sorted(file_ids),200):
             for row in c.execute('SELECT f.*,r.payload AS recording_payload FROM files f LEFT JOIN chat_recordings r ON r.file_id=f.id WHERE f.id IN ('+self.marks(batch)+') AND ('+owners+')',(*batch,*owner_params)):
                 self.files[row['id']]=row
         identities={row['sender_id'] for row in rows}|{row['sender_id'] for row in self.references.values()}
         identities.update(member['id'] for members in self.members.values() for member in members)
-        ordered=sorted(identities)
-        self.profiles=dict(zip(ordered,actors(c,ordered,stamp)))
-
-    @staticmethod
-    def batches(values):
-        for start in range(0,len(values),200):yield values[start:start+200]
+        # Former members may still be the authors of messages or quoted replies.
+        missing=sorted(identities-self.profiles.keys())
+        self.profiles.update(zip(missing,actors(c,missing,stamp)))
 
     @staticmethod
     def marks(batch):return ','.join('?' for _ in batch)
@@ -159,13 +168,13 @@ class MessageView:
 
     def mentions(self,sid,text):
         if '@' not in text:return []
-        text=re.sub(r'https?://[^\s<>"\']+','',text,flags=re.I)
-        return [self.profile(row['id']) for row in self.members.get(sid,[]) if row['kind']=='family' and re.search(r'(?<![\w@])@'+re.escape(row['login'])+r'(?![\w@-]|\.[\w.-])',text,re.I)]
+        members=(row for row in self.members.get(sid,[]) if row['kind']=='family')
+        return [self.profile(uid) for uid in mentioned_ids(members,text)]
 
 
-def serial_messages(c,rows,stamp):
+def serial_messages(c,rows,stamp,*,chat_rooms=None):
     if not rows:return []
-    view=MessageView(c,rows,stamp)
+    view=MessageView(c,rows,stamp,chat_rooms=chat_rooms)
     return [serial_message(c,row,stamp,view=view)|{'sender_profile':view.profile(row['sender_id'])} for row in rows]
 
 def retire(c,row,stamp):

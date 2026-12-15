@@ -22,7 +22,7 @@ try{
         if(path.endsWith('/notifications')&&method==='PUT'){f.calls.push({path,...body});const until=body.seconds<0?-1:body.seconds?stamp+body.seconds:0;const room=f.rooms.find(r=>path===`/chat/${r.id}/notifications`);if(room)room.mute_until=until;else f.groupMute=until;return {mute_until:until};}
         if(path==='/chat/rooms')return {items:structuredClone(f.rooms)};
         if(path==='/chat/typing')return {rooms:{},server_time:stamp};
-        if(path==='/family-photos/groups')return {items:[{id:gid,title:'Лёвик',unread:4,mute_until:f.groupMute,can_send:false}],status:{can_send:false,worker_online:true}};
+        if(path==='/family-photos/groups?previews=1'||path==='/family-photos/groups')return {items:[{id:gid,title:'Лёвик',unread:4,mute_until:f.groupMute,can_send:false}],status:{can_send:false,worker_online:true}};
         if(path.includes('/messages'))return {items:method==='GET'&&!path.includes('after=')?[path.startsWith('/family-photos/')
           ?{id:1,created:stamp,sender:'@Николай Тест',sender_id:'42',text:'Архивное сообщение',media:[]}
           :{id:1,created:stamp,sender:'Николай',sender_id:'peer',sender_profile:members[1],body:'Входящее сообщение',attachments:[]}]:[],more:false,reads:{},server_time:stamp,edit_cursor:0};
