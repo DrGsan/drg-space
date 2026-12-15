@@ -13,6 +13,7 @@ const messages={
   federated_messages_disabled:tText("federation:federatedMessagesDisabled"),
   federated_message_invalid:tText("federation:federatedMessageInvalid"),
   federated_message_conflict:tText("federation:federatedMessageConflict"),
+  federated_attachment_count:tText("chat:upTo10AttachmentsInOneMessage"),
   federated_attachment_size:tText("federation:federatedAttachmentSize"),
   federated_attachment_incomplete:tText("federation:federatedAttachmentIncomplete"),
   federated_attachment_missing:tText("federation:federatedAttachmentMissing"),

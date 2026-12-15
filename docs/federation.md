@@ -12,7 +12,7 @@ Shared notes use the regular block editor and permissions. File transfers and in
 
 ## Private chat attachments
 
-A message can carry one file of up to 50 MiB and an optional caption. Both servers must support attachments. The sender's server stores the encrypted object and charges the sender's normal quota. The recipient's server keeps the message and file metadata. It streams the bytes through the authenticated federation connection when the recipient downloads the file. The recipient's storage quota is unaffected by a download.
+A message can carry up to ten files of 50 MiB each and an optional caption. The browser uploads one file at a time. The message becomes available only after all files have arrived. An interrupted batch can be retried, and unfinished uploads expire. Single files retain their original message format. Both servers must support attachments. The sender's server stores the encrypted object and charges the sender's normal quota. The recipient's server keeps the message and file metadata. It streams the bytes through the authenticated federation connection when the recipient downloads the file. The recipient's storage quota is unaffected by a download.
 
 Each server checks current friendship, chat access, the exact message and the history retention period. The source also checks that the file is attached to the sender's copy of that message. File requests return downloadable bytes and filenames. Revoking friendship or clearing the relevant history cuts off subsequent downloads. Loss of connectivity leaves the message available for retry or a later download.
 

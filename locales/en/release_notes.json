@@ -1,6 +1,6 @@
 {
   "release5_8_0_rc_2Title": "Files in federated chats and calendar alignment",
-  "release5_8_0_rc_2Change1": "Attach a file of up to 50 MiB to a private message to a friend on another Space server.",
+  "release5_8_0_rc_2Change1": "Attach up to ten files of 50 MiB each to a private message to a friend on another Space server.",
   "release5_8_0_rc_2Change2": "Selected dates are centered in the calendar widget, including days with event or reminder markers.",
   "release5_7_3_rc_1Title": "Share reminder lists with friends on other servers",
   "release5_7_3_rc_1Change1": "Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.",

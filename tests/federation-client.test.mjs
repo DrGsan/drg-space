@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {canonical,signIntent,openResult,assertIntent,verifyCallEvidence,contactFingerprint,assetBlobMime,requestLocalAction} from '../web/modules/federation/client.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-function python(code,value){const result=spawnSync(root+'.venv/bin/python',['-c',code],{cwd:root,input:JSON.stringify(value),encoding:'utf8'});assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);}
+function python(code,value){const result=spawnSync(process.env.DRG_PYTHON||root+'.venv/bin/python',['-c',code],{cwd:root,input:JSON.stringify(value),encoding:'utf8'});assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);}
 const raw64=value=>Buffer.from(value).toString('base64url');
 test('only definitive storage rejection retries the identical local action once',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});

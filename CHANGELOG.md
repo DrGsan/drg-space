@@ -4,7 +4,7 @@ User-facing release history. Preview changes are consolidated into their stable 
 
 ## [5.8.0-rc.2] — 2026-12-15 — Files in federated chats and calendar alignment
 
-- Attach a file of up to 50 MiB to a private message to a friend on another Space server.
+- Attach up to ten files of 50 MiB each to a private message to a friend on another Space server.
 - Selected dates are centered in the calendar widget, including days with event or reminder markers.
 
 - **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need attachment support. No database migration is required.
