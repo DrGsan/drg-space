@@ -1,5 +1,6 @@
 """Additive federation schema regression using an explicit test-only snapshot."""
 import base64
+from functools import partial
 import hashlib
 import json
 import os
@@ -37,7 +38,11 @@ def test_documented_temporary_upgrade_preserves_old_rows_files_keys_and_rollback
     try:
         with monkeypatch.context() as old:
             old.setattr(storage,'SCHEMA',old_schema);old.setattr(storage,'SCHEMA_HASH',previous);old.setattr(storage,'SCHEMA_ROWS',rows);old.setattr(storage,'COLUMNS',columns)
+            # postgres_schema captured the current SCHEMA as its default at import time.
+            old.setattr(storage,'postgres_schema',partial(storage.postgres_schema,schema=old_schema))
             backend.initialize()
+            if engine == 'postgres':
+                assert set(backend.table_oids.values()).isdisjoint(FEDERATION_TABLES)
         _, image = seed(backend)
         marker = (backend.root/'.storage-format.json').read_bytes()
         def old_rows():

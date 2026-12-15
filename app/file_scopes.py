@@ -1,6 +1,6 @@
 """Application namespaces within the existing encrypted object store."""
 from collections import defaultdict
-from app.chat_storage import attachment_room
+from app.chat_storage import is_chat_file
 
 
 NOTE_PREFIX = 'application/x-drg-note;space='
@@ -119,7 +119,7 @@ def file_module_rows(c, rows, uid=None, *, subtree_root=None):
     links = tracker_links(c, scoped)
     lock_projects(c, scoped, links)
     hidden = protected_ids(scoped, (NOTE_PREFIX, TRACKER_PREFIX), links)
-    return [row for row in rows if row['id'] in scoped and row['id'] not in hidden and not attachment_room(row['id'])]
+    return [row for row in rows if row['id'] in scoped and row['id'] not in hidden and not is_chat_file(row['id'])]
 
 
 def tracker_file_ids(c, uid=None):

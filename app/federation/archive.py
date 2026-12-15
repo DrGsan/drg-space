@@ -8,7 +8,7 @@ from .actors import DeviceCard
 from .identity import ServerDescriptor, SigningIdentity
 
 
-def validate_archive(c, fail):
+def validate_archive(c, fail, *, objects=None):
     try:
         metadata=dict(c.execute('SELECT key,value FROM federation_metadata'))
         if 'descriptor' in metadata:
@@ -51,12 +51,25 @@ def validate_archive(c, fail):
                     not re.fullmatch(r'[a-f0-9]{64}',row['device_id']) or type(row['created']) is not int or row['created']<0): raise ValueError()
         for row in c.execute('SELECT * FROM federation_grants'):
             if (row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['role'] not in ('viewer','editor','none') or type(row['revision']) is not int or row['revision']<1 or row['active'] not in (0,1): raise ValueError()
-        from .messages import validate_payload
+        from .message_files import BATCH_PREFIX, FEDERATED_FILE_PREFIX, backing_file
+        from .messages import attachments,decode,validate_payload
+        if c.execute('SELECT 1 FROM app_settings WHERE key LIKE ?',(BATCH_PREFIX+'%',)).fetchone():
+            raise ValueError()
+        expected = 0
         for row in c.execute('SELECT * FROM federation_messages'):
             if ((row['owner_id'],row['peer_id'],row['actor_id']) not in contacts or row['created']<0 or
                     row['incoming'] not in (0,1) or row['seen'] not in (0,1) or row['delivered'] != 1):
                 raise ValueError()
-            validate_payload({'message_id':row['client_id'],'text':row['body']})
+            content = decode(row['body'])
+            validate_payload({'message_id':row['client_id'],**content})
+            if not row['incoming']:
+                for index,attachment in enumerate(attachments(content)):
+                    file = backing_file(c,row,content,index)
+                    if objects is not None and objects[file['object_id']]!=attachment['sha256']:
+                        raise ValueError()
+                    expected += 1
+        if expected!=c.execute('SELECT COUNT(*) FROM files WHERE id LIKE ?',(FEDERATED_FILE_PREFIX+'%',)).fetchone()[0]:
+            raise ValueError()
         from .calls import validate_federated_call_archive
         validate_federated_call_archive(c, fail)
     except Exception:

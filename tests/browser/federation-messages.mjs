@@ -56,6 +56,25 @@ try{
           history.push({id:2,client_id:payload.message_id,body:payload.text,created,incoming:0,delivered:0});
           return {message_id:payload.message_id};
         }
+        if(path.endsWith('/attachments')){
+          const bytes=await payload.arrayBuffer();
+          const length=new DataView(bytes).getUint32(0);
+          const header=JSON.parse(new TextDecoder().decode(bytes.slice(4,4+length)));
+          if(header.attachments){
+            const {attachments,index,message_id,text}=header;
+            if(attachments[index].size!==bytes.byteLength-4-length)throw Error('Incorrect batch frame');
+            if(window.failBatch&&index===1)throw Error('Interrupted upload');
+            if(index<attachments.length-1)return {pending:true};
+            const ready=attachments.map(file=>({...file,sha256:'f'.repeat(64)}));
+            history.push({id:4,client_id:message_id,body:text,attachments:ready,created,incoming:0,delivered:0});
+            return {message_id,text,attachments:ready};
+          }
+          if(header.size!==bytes.byteLength-4-length)throw Error('Incorrect attachment frame');
+          const attachment={name:header.name,size:header.size,sha256:'f'.repeat(64)};
+          history.push({id:3,client_id:header.message_id,body:header.text,attachment,created,incoming:0,delivered:0});
+          return {...header,attachment};
+        }
+        if(method==='DELETE'&&path.includes('/attachments/'))return {ok:true};
         if(path==='/federation/info')throw Error('Synthetic peer offline');
         throw Error('Unexpected request: '+path);
       }};
@@ -94,6 +113,43 @@ try{
   await page.getByText('Сообщение, пока сервер недоступен',{exact:true}).waitFor();
   await page.locator('[data-retry]').waitFor();
   assert.equal(await page.evaluate(()=>requests.filter(value=>value.path.endsWith('/queue')).length),1);
+  await page.locator('[data-federation-file]').setInputFiles({
+    name:'Билеты.txt', mimeType:'text/plain', buffer:Buffer.from('fixture tickets'),
+  });
+  await page.locator('[data-federation-file-draft]').getByText(/Билеты\.txt/).waitFor();
+  await page.locator('#chat-main button[type=submit]').click();
+  const uploaded=page.locator('a.federation-chat-file').filter({hasText:'Билеты.txt'});
+  await uploaded.waitFor();
+  assert.match(await uploaded.getAttribute('href'),/\/attachments\/[a-f0-9]{32}\/out$/);
+  await page.locator('[data-federation-file-draft]').waitFor({state:'hidden'});
+  const picks=page.locator('[data-federation-file]');
+  const names=Array.from({length:11},(_,n)=>({name:`File ${n}.txt`,mimeType:'text/plain',buffer:Buffer.from('x'.repeat(n+1))}));
+  const draft=page.locator('[data-federation-file-draft]');
+  await picks.setInputFiles(names);
+  await page.waitForFunction(()=>document.querySelector('[data-federation-send-status]').textContent.includes('10'));
+  assert.equal(await draft.locator('button').count(),0);
+  await picks.setInputFiles(names.slice(0,10));
+  await draft.locator('button').first().click();
+  assert.equal(await draft.locator('button').count(),9);
+  await picks.setInputFiles(names[10]);
+  assert.equal(await draft.locator('button').count(),10);
+  const post=page.locator('#chat-main button[type=submit]');
+  await page.locator('#chat-main textarea').fill('Together');
+  await page.evaluate(()=>window.failBatch=true);
+  await post.click();
+  await page.waitForFunction(()=>requests.some(r=>r.method==='DELETE'&&r.path.includes('/attachments/')));
+  assert.equal(await draft.locator('button').count(),10);
+  assert.equal(await page.locator('.federation-chat-file').count(),1);
+  await page.evaluate(()=>window.failBatch=false);
+  await post.click();
+  await draft.waitFor({state:'hidden'});
+  const batch=page.locator('article').filter({hasText:'Together'}).locator('a.federation-chat-file');
+  await batch.last().waitFor();
+  assert.equal(await batch.count(),10);
+  for(let i=0;i<10;i++){
+    assert.match(await batch.nth(i).getAttribute('href'),new RegExp('/out\\?index='+i+'$'));
+    assert.equal(await batch.nth(i).locator('strong').innerText(),names[i+1].name);
+  }
   await page.locator('[data-federation-menu-toggle]').click();
   await page.locator('[data-federation-action="clear"]').click();
   await page.locator('dialog form button[type=submit]').click();

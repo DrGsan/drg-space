@@ -39,9 +39,13 @@ PREFIX='\x1eDRG-CHAT-1\n'
 # escaped any user text starting with PREFIX, including this new header.
 REPLY_PREFIX=PREFIX+'v2\n'
 ATTACHMENT_PATTERN=r'^chat-[a-zA-Z0-9_-]{16}-[a-zA-Z0-9_-]{16}$'
+FEDERATED_FILE_PREFIX='federated-chat-file:'
 
 def attachment_room(fid):
     return fid[5:21] if isinstance(fid,str) and re.fullmatch(ATTACHMENT_PATTERN,fid) else None
+
+def is_chat_file(fid):
+    return bool(attachment_room(fid) or (isinstance(fid,str) and fid.startswith(FEDERATED_FILE_PREFIX)))
 
 def cutoff(stamp):
     value=datetime.fromtimestamp(stamp,timezone.utc);number=value.year*12+value.month-1-3;year,month=divmod(number,12);month+=1
@@ -202,6 +206,8 @@ def purge(c,stamp):
     c.execute('DELETE FROM federation_messages WHERE created<=?',(cutoff(stamp),))
     from app.federation.chat_preferences import purge as purge_federated_chat_preferences
     purge_federated_chat_preferences(c,stamp)
+    from app.federation.message_files import purge as purge_federated_files
+    purge_federated_files(c,stamp)
     if expired:
         for row in c.execute("SELECT id,payload FROM notifications WHERE kind='message'").fetchall():
             data=json.loads(row['payload'])

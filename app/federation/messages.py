@@ -1,4 +1,4 @@
-"""Private text conversations for mutually accepted federated contacts."""
+"""Private conversations for mutually accepted federated contacts."""
 import json
 import re
 import time
@@ -17,14 +17,44 @@ MAX_LENGTH = 4000
 PAGE_SIZE = 50
 IDENTITY = re.compile(r'[a-f0-9]{32}')
 NOTICE = 'federation_message'
+FILE_PREFIX = '\0DRG-FILE-1\n'
 
 
-def validate_payload(payload):
-    if (not isinstance(payload, dict) or set(payload) != {'message_id', 'text'} or not isinstance(payload['message_id'], str) or
+def attachments(content):
+    """Keep the original single-file wire format and signed payload intact."""
+    return [content['attachment']] if 'attachment' in content else content.get('attachments', [])
+
+
+def validate_payload(payload, *, upload=False):
+    fields = {'message_id','text'}
+    if (not isinstance(payload, dict) or set(payload) not in (fields, fields | {'attachment'}, fields | {'attachments'}) or
+            not isinstance(payload['message_id'], str) or
             not IDENTITY.fullmatch(payload['message_id']) or not isinstance(payload['text'], str) or
-            not 1 <= len(payload['text']) <= MAX_LENGTH or not payload['text'].strip() or
+            len(payload['text']) > MAX_LENGTH or (set(payload)==fields and not payload['text'].strip()) or
             '\0' in payload['text']):
         raise FederationError('federated_message_invalid')
+    try:
+        payload['text'].encode('utf-8')
+    except UnicodeEncodeError:
+        raise FederationError('federated_message_invalid') from None
+    if set(payload)!=fields:
+        from .message_files import validate_attachments
+        validate_attachments(attachments(payload), upload=upload)
+
+
+def decode(body):
+    return json.loads(body[len(FILE_PREFIX):]) if body.startswith(FILE_PREFIX) else {'text':body}
+
+
+def present(row):
+    content = decode(row['body'])
+    content['body'] = content.pop('text')
+    return dict(row) | content
+
+
+def preview(body):
+    content = decode(body)
+    return content['text'] or ', '.join(file['name'] for file in attachments(content))
 
 
 def enabled(database, uid):
@@ -45,18 +75,25 @@ def persist(service, connection, peer_id, intent, *, incoming):
     uid, actor_id = ((intent.target_actor_id, intent.actor_id) if incoming else
                      (intent.actor_id, intent.target_actor_id))
     db = authorize(service, connection, uid, peer_id, actor_id)
+    if not incoming and attachments(intent.payload):
+        from .message_files import verify_outgoing
+        verify_outgoing(db,uid,peer_id,actor_id,intent.payload)
     return save_message(db, uid, peer_id, actor_id, intent.payload, incoming=incoming)
 
 
 def save_message(db, uid, peer_id, actor_id, payload, *, incoming):
     address = (uid, peer_id, actor_id, int(incoming), payload['message_id'])
     stamp = int(time.time())
+    body = payload['text']
+    if attachments(payload):
+        content = {key:value for key,value in payload.items() if key!='message_id'}
+        body = FILE_PREFIX + json.dumps(content,ensure_ascii=False,sort_keys=True)
     inserted = db.execute('INSERT INTO federation_messages(owner_id,peer_id,actor_id,incoming,client_id,body,created,delivered,seen) '
                           'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,peer_id,actor_id,incoming,client_id) DO NOTHING',
-                          (*address, payload['text'], stamp, int(incoming), int(not incoming)))
+                          (*address, body, stamp, int(incoming), int(not incoming)))
     row = db.execute('SELECT id,body,created FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=? AND incoming=? AND client_id=?',
                      address).fetchone()
-    if row['body'] != payload['text'] or row['created'] <= cutoff(stamp):
+    if row['body'] != body or row['created'] <= cutoff(stamp):
         raise FederationError('federated_message_conflict')
     if incoming and inserted.rowcount:
         prefs = chat_preferences.read(db, uid, peer_id, actor_id)
@@ -67,7 +104,7 @@ def save_message(db, uid, peer_id, actor_id, payload, *, incoming):
             name = prefs['nickname'] or person.get('display_name') or person.get('login') or actor_id
             from app.notifications import notify
             notify(db, uid, NOTICE, {'space_id': conversation_id(peer_id, actor_id), 'message_id': row['id'],
-                                    'actor': name, 'preview': row['body'][:500]}, stamp)
+                                    'actor': name, 'preview': preview(row['body'])[:500]}, stamp)
     return {'message_id': payload['message_id']}
 
 
@@ -88,13 +125,14 @@ def notice_message(db, uid, notice, stamp, *, delivery=False):
     prefs = chat_preferences.read(db, uid, peer_id, actor_id)
     if delivery and prefs['mute_until'] > stamp:
         return None
-    return db.execute("""
+    row = db.execute("""
         SELECT m.body FROM federation_messages m
         JOIN federation_contacts c ON c.user_id=m.owner_id AND c.peer_id=m.peer_id AND c.actor_id=m.actor_id
         JOIN federation_peers p ON p.id=m.peer_id AND p.active=1
         WHERE m.owner_id=? AND m.peer_id=? AND m.actor_id=? AND m.id=? AND m.incoming=1
           AND m.created>? AND c.status='accepted' AND (m.seen=0 OR ?=0)
     """, (uid,peer_id,actor_id,message_id,chat_preferences.history_cutoff(prefs,stamp),int(delivery))).fetchone()
+    return {'body':preview(row['body'])} if row else None
 
 
 def dismiss_notices(db, uid, peer_id, actor_id, through=None):
@@ -148,7 +186,8 @@ def catalog(db, uid, stamp):
         items.append(dict(peer_id=peer_id, actor_id=actor_id, unread=unread,
                           origin=json.loads(row['descriptor'])['origin'],
                           name=prefs['nickname'] or name, profile_name=name, login=profile.get('login') or '',
-                          last_message={key:last[key] for key in ('id','body','created')} if last and last['id'] is not None else None,
+                          last_message={'id':last['id'],'body':preview(last['body']),'created':last['created']}
+                          if last and last['id'] is not None else None,
                           **prefs))
     return items
 
@@ -183,7 +222,7 @@ def install(service):
             prefs = chat_preferences.read(db, uid, peer_id, actor_id)
             since = chat_preferences.history_cutoff(prefs, int(time.time()))
             records = page(db, uid, peer_id, actor_id, before, since, PAGE_SIZE+1)
-            return {'items': [dict(row) for row in reversed(records[:PAGE_SIZE])], 'more':len(records)>PAGE_SIZE,
+            return {'items': [present(row) for row in reversed(records[:PAGE_SIZE])], 'more':len(records)>PAGE_SIZE,
                     'retention_cutoff': since, 'preferences': prefs}
 
     @router.get('/api/federation/chats/<peer_id>/<actor_id>/search')
@@ -203,8 +242,9 @@ def install(service):
             scanned = 0
             for row in rows[:500]:
                 scanned += 1
-                if query in row['body'].casefold():
-                    items.append(dict(row))
+                item = present(row)
+                if query in item['body'].casefold() or any(query in file['name'].casefold() for file in attachments(item)):
+                    items.append(item)
                 if len(items) == PAGE_SIZE:
                     break
             return {'items': items[::-1], 'next_before': rows[scanned-1]['id'] if scanned < len(rows) else None}
@@ -223,6 +263,8 @@ def install(service):
                 since = max(chat_preferences.history_cutoff(value, stamp) for value in (existing, prefs))
                 db.execute('DELETE FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=? AND created<=?',
                            (uid, peer_id, actor_id, since))
+                from .message_files import purge
+                purge(db,stamp,uid)
                 prefs['history_version'] += 1
             chat_preferences.save(db, uid, peer_id, actor_id, prefs)
         return prefs
@@ -234,6 +276,9 @@ def install(service):
             db = authorize(service, connection, uid, peer_id, actor_id)
             db.execute('DELETE FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=?',
                        (uid, peer_id, actor_id))
+            from .message_files import discard_drafts, purge
+            discard_drafts(db,uid,peer_id,actor_id)
+            purge(db,int(time.time()),uid)
             dismiss_notices(db, uid, peer_id, actor_id)
             prefs = chat_preferences.read(db, uid, peer_id, actor_id)
             prefs['history_version'] += 1
@@ -245,6 +290,8 @@ def install(service):
         uid = service.local_user()
         body, _ = service.body()
         validate_payload(body)
+        if attachments(body):
+            raise FederationError('federated_message_invalid')
         with service.state.transaction() as connection:
             db = authorize(service, connection, uid,peer_id,actor_id)
             return save_message(db, uid,peer_id,actor_id,body,incoming=False)

@@ -2,6 +2,13 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.8.0-rc.2] — 2026-12-15 — Files in federated chats and calendar alignment
+
+- Attach up to ten files of 50 MiB each to a private message to a friend on another Space server.
+- Selected dates are centered in the calendar widget, including days with event or reminder markers.
+
+- **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need attachment support. No database migration is required.
+
 ## [5.7.3-rc.1] — 2026-12-15 — Share reminder lists with friends on other servers
 
 - Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.
