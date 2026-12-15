@@ -10,6 +10,8 @@ const entryPoints={app:'web/app.js','locale-boot':'web/locale-boot.js',i18n:'web
 const result=await build({
   entryPoints,
   outdir:'app/static/assets',entryNames:'[name]-[hash]',chunkNames:'chunk-[name]-[hash]',assetNames:'[name]-[hash]',
+  // The pages and ES modules use UTF-8. Keep translated strings as text instead of expanding each character into an escape.
+  charset:'utf8',
   bundle:true,minify:true,splitting:true,format:'esm',target:['es2022'],conditions:['style'],metafile:true,
   define:{'process.env.NODE_ENV':'"production"'},
   loader:{'.woff2':'file','.woff':'file','.ttf':'file','.svg':'file','.png':'file'},

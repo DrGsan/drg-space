@@ -59,6 +59,18 @@ try{
   }
   const page=await fixture('counter');await page.clock.runFor(200);
   assert.equal(await page.locator('[data-chat-unread]').innerText(),'2','ordinary unread appears while archive is still pending');
+  const firstCalls=await page.evaluate(()=>fixtureState.calls.length);
+  await page.evaluate(()=>{
+    for(const view of ['home','notes','tasks','notes']){
+      fixtureContext.state.view=view;
+      Outage.chatUnreadController.attach({...fixtureContext});
+    }
+  });
+  await page.clock.runFor(300);
+  assert.equal(await page.evaluate(()=>fixtureState.calls.length),firstCalls,'redrawing navigation reuses the badge');
+  await page.evaluate(()=>{fixtureState.siteUnread=1;document.dispatchEvent(new Event('drg-inbox-change'));});
+  await page.clock.runFor(300);
+  assert.equal(await page.locator('[data-chat-unread]').innerText(),'1','an inbox update still refreshes the badge immediately');
   await page.evaluate(()=>{fixtureState.siteUnread=4;});await page.clock.runFor(20000);
   assert.equal(await page.locator('[data-chat-unread]').innerText(),'4','ordinary polling continues while archive is pending');
   assert.equal(await page.evaluate(()=>fixtureState.calls.filter(p=>p==='/family-photos/unread').length),1,'no parallel archive requests');

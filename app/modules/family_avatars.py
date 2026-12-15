@@ -13,8 +13,10 @@ PREFIX='family-avatar:'
 
 def avatar_url(c,sid):
     row=c.execute('SELECT value FROM app_settings WHERE key=?',(PREFIX+sid,)).fetchone()
-    if not row:return None
-    version=hashlib.sha256(row[0].encode()).hexdigest()[:16]
+    return avatar_link(sid,row[0]) if row else None
+
+def avatar_link(sid,value):
+    version=hashlib.sha256(value.encode()).hexdigest()[:16]
     return f'/api/social/families/{quote(sid,safe="")}/avatar?v={version}'
 
 def purge_avatars(c):

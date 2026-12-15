@@ -13,7 +13,7 @@ import './workspace.css';
 import './media.css';
 import {albumMarkup,mediaFrame,visualMedia,fitAlbums,prepareVideos} from './media.js';
 import {bindChatViewport} from './viewport.js';
-import {keepComposerFocus,lockComposer,chatComposerMarkup} from './composer.js';
+import {keepComposerFocus,lockComposer,chatComposerMarkup,iconButton} from './composer.js';
 import {guestInvitation} from './guest-calls.js';
 import {guestRoomAvatar} from './guest-room-appearance.js';
 import {callsController} from './calls.js';
@@ -41,7 +41,6 @@ let active;
 export const chatController={destroy(){active?.destroy();active=null;},async flush(){return active?.flush()??true;}};
 const chatTimers=[[0,tText("chat:never")],[86400,tText("chat:label1Day")],[604800,tText("chat:label1Week")],[2592000,tText("chat:label1Month")]];
 const maxFile=50*1024*1024;
-const iconButton=(name,label,attr='',extra='')=>`<button type="button" class="chat-icon-button ${extra}" ${attr} aria-label="${esc(label)}" title="${esc(label)}">${chatIcon(name)}</button>`;
 export async function mountChat(host,ctx,{listOnly=true}={}){chatController.destroy();active=new ChatWorkspace(host,ctx);active.listOnly=listOnly;if(listOnly&&mobileApp())active.tab='chats';await active.init();}
 class ChatWorkspace {
   constructor(host,ctx){this.host=host;this.ctx=ctx;this.disposed=false;this.sequence=0;this.roomRevision=0;this.messages=[];this.spaces=[];this.telegramSpaces=[];this.federationRooms=[];this.filter='all';this.query='';this.tab=readSession('drg-chat-tab:'+ctx.state.me.id)||'chats';this.callHistory=[];this.last=0;this.oldest=null;this.more=false;this.cleanups=[];this.pending=[];this.drafts=ctx.state.chatDrafts?.userId===ctx.state.me.id?ctx.state.chatDrafts.items:new Map();ctx.state.chatDrafts={userId:ctx.state.me.id,items:this.drafts};this.readSent=new Map();this.boundMedia=new WeakSet();this.mediaPreviews=new Map();this.mediaAbort=new AbortController();this.reads={};this.typingPeers=new Map();this.typingRooms={};}

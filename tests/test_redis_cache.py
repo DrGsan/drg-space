@@ -80,6 +80,43 @@ def test_shared_encrypted_cache_reuses_another_workers_count_and_invalidates_on_
     value,queries=count(other,uid,stamp);assert value==0 and len(queries)==3
 
 
+def test_notification_page_counts_on_cold_hit_and_dirty_connections(cached):
+    from app.http import Application
+    from app.notifications import create_notifications_router
+    backend, _ = cached
+    uid, stamp = seed(backend)
+    with backend.connection() as c:
+        last = c.execute('INSERT INTO notifications(user_id,kind,payload,created) VALUES(?,?,?,?)',
+                         (uid, 'session', '{}', stamp)).lastrowid
+    dirty = False
+
+    @contextmanager
+    def db():
+        with backend.connection() as c:
+            if dirty:
+                c.execute('UPDATE notifications SET read=1 WHERE user_id=? AND id<?', (uid, last))
+            yield c
+
+    app = Application(__name__)
+    app.include_router(create_notifications_router(db, lambda _: {'user_id': uid}, None, None, None,
+                                                   lambda: stamp, None, 'http://testserver'))
+    try:
+        client = app.test_client()
+        page = client.get('/api/notifications').get_json()
+        assert page['unread'] == 101 and len(page['items']) == 100
+        assert backend.redis_cache.stats()['misses'] == 1
+        assert client.get(f'/api/notifications?after={last}').get_json()['unread'] == 101
+        assert backend.redis_cache.stats()['hits'] == 1
+        dirty = True
+        assert client.get('/api/notifications').get_json()['unread'] == 1
+        assert backend.redis_cache.stats()['hits'] == 1
+        dirty = False
+        assert client.get(f'/api/notifications?before={last}').get_json()['unread'] == 1
+        assert backend.redis_cache.stats()['misses'] == 2
+    finally:
+        app.stop_services()
+
+
 def test_unconfigured_cli_invalidates_existing_cache_and_failed_transactions_do_not(cached):
     backend,clone=cached;cli=clone(enabled=False);uid,stamp=seed(backend)
     assert count(backend,uid,stamp)[0]==100

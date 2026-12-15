@@ -2,13 +2,25 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.7.1-rc.2] — 2026-12-04 — Share reminder lists with friends on other servers
+## [5.7.3-rc.1] — 2026-12-15 — Share reminder lists with friends on other servers
 
 - Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.
 - External friends show their server in list settings, People and groups, and the conversation header.
 - Accept or decline invitations in the regular notification inbox. Delivery retries after a connection problem.
 
 - **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need list sharing support. Previously accepted single reminders remain in the recipient’s list. Pending single-reminder offers expire on their original schedule.
+
+## [5.7.2] — 2026-12-14 — Faster conversations, reminders and account reports
+
+- Messages and People and groups load with fewer database calls when you belong to many conversations.
+- Searching messages and marking a conversation as read now process matching records in batches.
+- Sorting by file type in Files, shared folders and the private vault now looks up each file type only once per sort.
+- The browser loads less JavaScript at startup because translated text takes up less space.
+- Accounts and data now calculates storage for all accounts together and reads note content once.
+- Large reminder lists open faster because each branch can find its children without scanning the entire list.
+- Notifications reuse records already read for the page when counting unread items.
+
+- **Installation:** Rebuild Space with your existing configuration and data volumes. No database migration is required. Reload open browser tabs after the update.
 
 ## [5.7.0] — 2026-12-04 — Reminders between servers
 

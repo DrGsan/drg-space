@@ -248,6 +248,18 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
             return response.json()
         except (httpx.HTTPError,ValueError):self.fail(503,localized_message('theFamilyPhotoServiceIsTemporarilyUnavailable'))
 
+    def group_content(self,request,gid,client,response):
+        """Check access on every chunk, including during a long download."""
+        try:
+            for chunk in response.iter_bytes(256*1024):
+                self.gate(request,gid)
+                yield chunk
+        finally:
+            try:
+                response.close()
+            finally:
+                client.close()
+
     def routes(self):
         router=Router()
 
@@ -470,12 +482,8 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
                 client.close();self.fail(503,localized_message('theFamilyPhotoServiceIsTemporarilyUnavailable'))
             if response.status_code!=200:
                 code=response.status_code;response.close();client.close();self.fail(404 if code==404 else 503,localized_message('avatarIsUnavailable'))
-            def content():
-                try:
-                    for chunk in response.iter_bytes(256*1024):
-                        self.gate(request,gid);yield chunk
-                finally:response.close();client.close()
-            return StreamingResponse(content(),media_type='image/jpeg',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+            return StreamingResponse(self.group_content(request,gid,client,response),media_type='image/jpeg',
+                                     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
         def detail_asset(gid,path,request,animation=False):
             self.gate(request,gid)
@@ -530,13 +538,7 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
                 'content-length','content-range','accept-ranges','content-disposition'}}
             headers|={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
                       'Content-Security-Policy':"sandbox; default-src 'none'"}
-            def content():
-                try:
-                    for chunk in response.iter_bytes(256*1024):
-                        self.gate(request,gid)
-                        yield chunk
-                finally:response.close();client.close()
-            return StreamingResponse(content(),status_code=response.status_code,headers=headers,
+            return StreamingResponse(self.group_content(request,gid,client,response),status_code=response.status_code,headers=headers,
                 media_type=response.headers.get('content-type','application/octet-stream'))
 
         def export_session(request,write=False):

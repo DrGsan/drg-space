@@ -1,4 +1,4 @@
-import {tText,tHtml} from "../../core/i18n.js";
+import {tText,tHtml,locale} from "../../core/i18n.js";
 import {esc,bytes,date} from '../../core/ui.js';
 import {icon} from './icons.js';
 import {fileArtwork} from './file-art.js';
@@ -18,7 +18,32 @@ export function fileCategory(f){
 }
 export function fileType(f){
  const category=fileCategory(f),ext=f.name.includes('.')?f.name.split('.').at(-1).toUpperCase():'';
- return ({folder:tText("files:folder"),pdf:tText("files:pdfDocument"),image:tText("files:image", {value0:(ext)}),video:tText("files:video", {value0:(ext)}),audio:tText("files:audio", {value0:(ext)}),sheet:tText("files:table", {value0:(ext)}),archive:tText("files:archive", {value0:(ext)}),code:tText("files:sourceCode", {value0:(ext)})})[category]||(f.mime?.startsWith('text/')?tText("files:textDocument"):ext&&ext.length<12?tText("files:file", {value0:(ext)}):tText("files:file2"));
+ switch(category){
+  case 'folder':return tText('files:folder');
+  case 'pdf':return tText('files:pdfDocument');
+  case 'image':return tText('files:image',{value0:ext});
+  case 'video':return tText('files:video',{value0:ext});
+  case 'audio':return tText('files:audio',{value0:ext});
+  case 'sheet':return tText('files:table',{value0:ext});
+  case 'archive':return tText('files:archive',{value0:ext});
+  case 'code':return tText('files:sourceCode',{value0:ext});
+ }
+ if(f.mime?.startsWith('text/'))return tText('files:textDocument');
+ return ext&&ext.length<12?tText('files:file',{value0:ext}):tText('files:file2');
+}
+export function sortDriveItems(items,sort,{nameOnTie=false}={}){
+ const result=[...items],language=locale();
+ if(sort==='updated'||sort==='size'){
+  // Shared links and the vault preserve server order for equal values.
+  return result.sort((a,b)=>b[sort]-a[sort]||(nameOnTie?a.name.localeCompare(b.name,language):0));
+ }
+ const names=new Intl.Collator(language,{numeric:true});
+ const types=sort==='kind'?new Map(items.map(file=>[file,fileType(file)])):null;
+ return result.sort((a,b)=>{
+  if(a.kind!==b.kind)return a.kind==='folder'?-1:1;
+  const byType=types?types.get(a).localeCompare(types.get(b),language):0;
+  return byType||names.compare(a.name,b.name);
+ });
 }
 export const tool=(attr,symbol,label,disabled=false)=>`<button type=button class=drive-tool ${attr} title="${label}" aria-label="${label}" ${disabled?'disabled':''}>${icon(symbol)}</button>`;
 export const driveStorage=quota=>`<strong>${tHtml("files:storage")}</strong><span>${bytes(quota.used_bytes)}${quota.limit_bytes===null?(" "+tText("files:unlimited")+""):(" "+tText("files:from", {value0:(bytes(quota.limit_bytes))})+"")}</span>${quota.limit_bytes!==null?`<meter min=0 max="${Math.max(1,quota.limit_bytes)}" value="${quota.used_bytes}" aria-label="${tHtml("files:usedSpace")}"></meter>`:''}<small>${tHtml("files:personalWorkspace")}</small>`;

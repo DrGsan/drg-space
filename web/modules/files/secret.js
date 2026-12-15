@@ -1,6 +1,6 @@
-import {tText,tHtml,locale} from "../../core/i18n.js";
+import {tText,tHtml} from "../../core/i18n.js";
 import {$,esc,date,bytes} from '../../core/ui.js';
-import {driveContent,driveRow,driveMenu,closeDriveMenu,icon,fileType} from './drive-ui.js';
+import {driveContent,driveRow,driveMenu,closeDriveMenu,icon,fileType,sortDriveItems} from './drive-ui.js';
 import {captureDrop,readDrop} from './drop.js';
 import {fromFileList,fromDirectory} from './folder-upload.js';
 import {uploadPanel} from './upload-panel.js';
@@ -16,6 +16,7 @@ export function mountSecretDrive(vault){
  const breadcrumbs=[];let current=all.find(f=>f.id===vault.parent),seen=new Set();
  while(current&&!seen.has(current.id)){seen.add(current.id);breadcrumbs.unshift(current);current=all.find(f=>f.id===current.parent_id);}
  const items=all.filter(f=>f.parent_id===vault.parent),data={items,breadcrumbs,max_file_bytes:vault.fileLimit};
+ const filesById=new Map(items.map(file=>[file.id,file]));
  host.innerHTML=driveContent(data,'secret',vault.parent);
  const panel=host.closest('.drive-panel'),list=$('.file-list',host);
  const quota=vault.fileQuota,storage=$('.drive-storage',panel);if(quota&&storage){$('span',storage).textContent=bytes(quota.used_bytes)+(quota.limit_bytes===null?(" "+tText("files:unlimited")+""):(" "+tText("files:from", {value0:(bytes(quota.limit_bytes))})+""));const meter=$('meter',storage);if(meter){meter.max=Math.max(1,quota.limit_bytes||1);meter.value=quota.used_bytes;}}
@@ -61,13 +62,14 @@ export function mountSecretDrive(vault){
  function render(){
   if(!alive())return;
   panel.dataset.layout=layout;
-  const rows=[...items].sort((a,b)=>sort==='updated'?b.updated-a.updated:sort==='size'?b.size-a.size:(a.kind===b.kind?0:a.kind==='folder'?-1:1)||(sort==='kind'?fileType(a).localeCompare(fileType(b),locale()):0)||a.name.localeCompare(b.name,locale(),{numeric:true}));
+  const rows=sortDriveItems(items,sort);
   list.innerHTML=rows.map(f=>driveRow(f,false,{prefix:false})).join('')||`<div class="file-empty drive-empty">${icon('folder')}<strong>${tHtml("files:folderIsEmpty")}</strong><span>${tHtml("files:dragAndDropFilesAndFoldersOrClick")}</span></div>`;
   thumbnails?.disconnect();
-  thumbnails=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){thumbnails.unobserve(entry.target);const img=entry.target,id=img.dataset.secretThumbnail,file=items.find(f=>f.id===id),key='thumbnail:'+id+':'+file.version;const apply=url=>{if(alive()&&img.isConnected){img.src=url;img.parentElement.classList.add('has-thumbnail');}};const known=vault.urls.get(key);if(known)apply(known);else vault.binary('/'+id+'/thumbnail').then(r=>r.blob()).then(blob=>apply(vault.remember(key,URL.createObjectURL(blob)))).catch(()=>img.remove());}});
+  thumbnails=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){thumbnails.unobserve(entry.target);const img=entry.target,id=img.dataset.secretThumbnail,file=filesById.get(id),key='thumbnail:'+id+':'+file.version;const apply=url=>{if(alive()&&img.isConnected){img.src=url;img.parentElement.classList.add('has-thumbnail');}};const known=vault.urls.get(key);if(known)apply(known);else vault.binary('/'+id+'/thumbnail').then(r=>r.blob()).then(blob=>apply(vault.remember(key,URL.createObjectURL(blob)))).catch(()=>img.remove());}});
   list.querySelectorAll('[data-file-row]').forEach(row=>{
-   const picture=items.find(f=>f.id===row.dataset.fileRow);if(picture.mime?.startsWith('image/')&&picture.size<=32*1024**2){const img=document.createElement('img');img.className='drive-thumbnail';img.dataset.secretThumbnail=picture.id;img.alt='';$('.drive-file-icon',row).append(img);thumbnails.observe(img);}
-   const file=items.find(f=>f.id===row.dataset.fileRow),select=()=>{selected.has(file.id)?selected.delete(file.id):selected.add(file.id);sync();};
+   const file=filesById.get(row.dataset.fileRow);
+   if(file.mime?.startsWith('image/')&&file.size<=32*1024**2){const img=document.createElement('img');img.className='drive-thumbnail';img.dataset.secretThumbnail=file.id;img.alt='';$('.drive-file-icon',row).append(img);thumbnails.observe(img);}
+   const select=()=>{selected.has(file.id)?selected.delete(file.id):selected.add(file.id);sync();};
    $('[data-select-file]',row).onchange=select;row.onclick=e=>{if(!e.target.closest('button,input'))select();};
    $('[data-open-file]',row).onclick=()=>open(file);$('[data-file-menu]',row).onclick=e=>{if(busy)return;selected.clear();selected.add(file.id);sync();menu(file,e.currentTarget);};
    row.oncontextmenu=e=>{e.preventDefault();if(busy)return;selected.clear();selected.add(file.id);sync();menu(file,$('[data-file-menu]',row));};

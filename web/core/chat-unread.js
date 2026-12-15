@@ -11,7 +11,7 @@ export const chatUnreadController={
 };
 
 function createCounter(initial){
-  let ctx=initial,disposed=false,timer;
+  let ctx=initial,disposed=false,timer,view=initial.state.view;
   const totals={site:0,family:0},running=new Set(),again=new Set();
   const uid=ctx.state.me.id,abort=new AbortController();
   let familyEnabled=ctx.moduleEnabled('family_photos'),familyRevision=0;
@@ -51,8 +51,17 @@ function createCounter(initial){
     if(familyEnabled)refreshSource('family');
   }
   function schedule(){clearTimeout(timer);timer=setTimeout(refresh,180);}
-  const events=[[document,'drg-inbox-change'],[document,'visibilitychange'],[window,'focus'],[window,'online']];
+  const events=[[document,'drg-inbox-change'],[document,'drg-family-read'],[document,'visibilitychange'],[window,'focus'],[window,'online']];
   for(const [target,type] of events)target.addEventListener(type,schedule);
   const poll=setInterval(refresh,20000);
-  return {uid,attach(next){ctx=next;syncFamilyAccess();paint();schedule();},destroy(){disposed=true;abort.abort();clearTimeout(timer);clearInterval(poll);for(const [target,type] of events)target.removeEventListener(type,schedule);}};
+  schedule();
+  function attach(next){
+    // Repainting the navigation already has a current count. Refresh when
+    // leaving a conversation, or if access to the second source changed.
+    const previous=view,revision=familyRevision;
+    ctx=next;view=ctx.state.view;
+    syncFamilyAccess();paint();
+    if(revision!==familyRevision||previous!==view&&['chat','family_photos'].includes(previous))schedule();
+  }
+  return {uid,attach,destroy(){disposed=true;abort.abort();clearTimeout(timer);clearInterval(poll);for(const [target,type] of events)target.removeEventListener(type,schedule);}};
 }
