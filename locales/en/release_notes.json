@@ -1,4 +1,9 @@
 {
+  "release5_8_0_rc_3Title": "Simpler setup and updates",
+  "release5_8_0_rc_3Change1": "Create the configuration and management script in one step. Change the local port without editing Compose files.",
+  "release5_8_0_rc_3Change2": "Keep your current settings and keys when adding the management script to an existing installation.",
+  "release5_8_0_rc_3Change3": "Offline backups now respect the archive size limit from your configuration file.",
+  "release5_8_0_rc_3Change4": "PostgreSQL and other services no longer compete with the bundled proxy for the same network address.",
   "release5_8_0_rc_2Title": "Files in federated chats and calendar alignment",
   "release5_8_0_rc_2Change1": "Attach up to ten files of 50 MiB each to a private message to a friend on another Space server.",
   "release5_8_0_rc_2Change2": "Selected dates are centered in the calendar widget, including days with event or reminder markers.",

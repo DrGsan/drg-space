@@ -37,3 +37,6 @@ networks:
     ipam:
       config:
         - subnet: 172.30.73.0/24
+          gateway: 172.30.73.1
+          # Dynamic addresses must never occupy the trusted proxy's fixed IP.
+          ip_range: 172.30.73.128/25

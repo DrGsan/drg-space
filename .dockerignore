@@ -1,6 +1,9 @@
 .git
 .env
 .env.*
+setup.bash
+compose.override.yaml
+compose.override.yml
 .cloudflare-tunnel.token
 .venv
 node_modules

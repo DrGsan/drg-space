@@ -1,5 +1,6 @@
 """First-install configuration, secret preservation and legacy schema compatibility."""
 import base64
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -26,8 +27,8 @@ def clean_environment():
             if key in ('PATH', 'HOME', 'TMPDIR', 'DOCKER_CONFIG')}
 
 
-def generate(directory, root=ROOT, extra=None):
-    return subprocess.run([sys.executable, str(root / 'scripts/init-env.py')],
+def generate(directory, root=ROOT, extra=None, args=()):
+    return subprocess.run([sys.executable, str(root / 'scripts/init-env.py'), *args],
                           cwd=directory, env=clean_environment() | (extra or {}),
                           capture_output=True, text=True, timeout=15)
 
@@ -106,6 +107,76 @@ def test_existing_configuration_is_never_replaced(tmp_path, kind):
     assert 'existing-owner-secret' not in result.stdout + result.stderr
 
 
+def test_setup_only_keeps_existing_configuration_and_local_edits(tmp_path):
+    env = tmp_path / '.env'
+    helper = tmp_path / 'setup.bash'
+    assert generate(tmp_path, args=('--setup-only',)).returncode != 0
+    assert not env.exists() and not helper.exists()
+    original = b'APP_SECRET=existing-owner-secret\nDATABASE_SCHEMA=legacy\n# Keep me\n'
+    env.write_bytes(original)
+    result = generate(tmp_path, args=('--setup-only',))
+    assert result.returncode == 0
+    assert helper.read_bytes() == (ROOT / 'scripts/setup.bash.in').read_bytes()
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o700
+    assert 'existing-owner-secret' not in result.stdout + result.stderr + helper.read_text()
+    helper.write_text('# Local customizations\n')
+    for args in ((), ('--setup-only',)):
+        assert generate(tmp_path, args=args).returncode == 0
+        assert env.read_bytes() == original
+        assert helper.read_text() == '# Local customizations\n'
+
+
+@pytest.mark.parametrize('kind', ['file', 'symlink', 'dangling-symlink'])
+def test_existing_helper_never_triggers_key_generation(tmp_path, kind):
+    helper = tmp_path / 'setup.bash'
+    target = tmp_path / 'local-script'
+    if kind == 'file':
+        helper.write_text('local')
+    else:
+        if kind == 'symlink':
+            target.write_text('local')
+        helper.symlink_to(target)
+    assert generate(tmp_path).returncode != 0
+    assert not (tmp_path / '.env').exists()
+    if kind == 'dangling-symlink':
+        assert helper.is_symlink() and not target.exists()
+    else:
+        assert helper.read_text() == 'local'
+
+
+def test_setup_commands_use_the_installation_directory_and_never_execute_env(tmp_path):
+    directory = tmp_path / 'installation with spaces'
+    directory.mkdir()
+    assert generate(directory).returncode == 0
+    helper = directory / 'setup.bash'
+    env = directory / '.env'
+    original = env.read_bytes() + b'CUSTOM=$(touch unexpected)\n'
+    env.write_bytes(original)
+    shutil.copyfile(ROOT / 'compose.yaml', directory / 'compose.yaml')
+    docker = tmp_path / 'docker'
+    docker.write_text('#!/bin/sh\npwd -P\nprintf "%s\\n" "$@"\nexit 17\n')
+    docker.chmod(0o700)
+    variables = clean_environment()
+    variables['PATH'] = str(tmp_path) + os.pathsep + variables['PATH']
+
+    def run(*args):
+        return subprocess.run(['bash', str(helper), *args], cwd=tmp_path, env=variables,
+                              text=True, capture_output=True, timeout=10)
+
+    for action, command in {'start': 'up -d --build --wait', 'stop': 'stop', 'restart': 'restart',
+                            'update': 'up -d --build --wait', 'status': 'ps --all'}.items():
+        result = run(action)
+        assert result.returncode == 17  # Propagate failures from Compose.
+        assert result.stdout.splitlines() == [str(directory.resolve()), 'compose', '--env-file',
+                                              '.env', *command.split()]
+    assert not (directory / 'unexpected').exists() and not (tmp_path / 'unexpected').exists()
+    assert env.read_bytes() == original
+    env.unlink()
+    assert run('start').returncode == 1
+    assert run('help').returncode == 0 and 'status' in run().stdout
+    assert run('unknown').returncode == run('stop', '-v').returncode == 2
+
+
 @pytest.mark.parametrize('broken', ['missing', 'duplicate'])
 def test_invalid_template_leaves_no_partial_configuration(tmp_path, broken):
     source = tmp_path / 'source'
@@ -151,6 +222,8 @@ def test_compose_uses_same_schema_for_app_and_postgres_without_changing_legacy_d
 def test_generated_env_renders_optional_compose_overlays(fresh_env, tmp_path):
     basic = compose_configuration(fresh_env, tmp_path)
     assert basic['services']['app']['ports'][0]['host_ip'] == '127.0.0.1'
+    assert basic['services']['app']['ports'][0]['published'] == '8000'
+    assert basic['services']['app']['environment']['PUBLIC_URL'] == 'http://localhost:8000'
     assert basic['services']['app']['environment']['DATA_DIR'] == '/data'
     assert basic['services']['app']['environment']['REDIS_URL'] == ''
     compose_configuration(fresh_env, tmp_path,
@@ -162,6 +235,67 @@ def test_generated_env_renders_optional_compose_overlays(fresh_env, tmp_path):
                           ('compose.cloudflare.yaml',))
     compose_configuration(fresh_env, tmp_path, {'OUTBOUND_CA_FILE': str(tmp_path / 'ca.pem')},
                           ('compose.proxy.yaml',))
+
+
+@pytest.mark.parametrize('overlay,network,proxy', [
+    ('compose.production.yaml', 'default', 'caddy'),
+    ('compose.cloudflare.yaml', 'cloudflare', 'cloudflared'),
+])
+def test_proxy_address_is_not_available_to_dynamic_clients(fresh_env, tmp_path, overlay, network, proxy):
+    config = compose_configuration(fresh_env, tmp_path, {'SITE_DOMAIN':'site.example'},
+                                   ('compose.postgres.yaml', overlay))
+    ipam, = config['networks'][network]['ipam']['config']
+    dynamic = ipaddress.ip_network(ipam['ip_range'])
+    assert dynamic.subnet_of(ipaddress.ip_network(ipam['subnet']))
+    assert ipam['gateway'] == '172.30.73.1'
+    fixed = config['services'][proxy]['networks'][network]['ipv4_address']
+    assert ipaddress.ip_address(fixed) not in dynamic
+    assert fixed+'/32' in config['services']['app']['environment']['TRUSTED_PROXIES'].split(',')
+    for service in config['services'].values():
+        addr = (service['networks'].get(network) or {}).get('ipv4_address')
+        if addr:
+            assert ipaddress.ip_address(addr) not in dynamic
+
+
+def test_host_port_changes_only_local_defaults(fresh_env, tmp_path):
+    fresh_env.write_text(fresh_env.read_text().replace('DRG_SPACE_PORT=8000', 'DRG_SPACE_PORT=8010'))
+    app = compose_configuration(fresh_env, tmp_path)['services']['app']
+    assert len(app['ports']) == 1
+    port = app['ports'][0]
+    assert (port['host_ip'], port['published'], port['target']) == ('127.0.0.1', '8010', 8000)
+    assert app['environment']['PUBLIC_URL'] == 'http://localhost:8010'
+    fresh_env.write_text('APP_SECRET=disposable\nPUBLIC_URL=https://notes.example.com\n')
+    legacy = compose_configuration(fresh_env, tmp_path)['services']['app']
+    assert legacy['ports'][0]['published'] == '8000'
+    assert legacy['environment']['PUBLIC_URL'] == 'https://notes.example.com'
+
+
+@pytest.mark.parametrize('overlays', [(), ('compose.postgres.yaml', 'compose.production.yaml')])
+def test_local_override_replaces_published_port_with_automatic_or_explicit_files(fresh_env, tmp_path, overlays):
+    if not shutil.which('docker'):
+        pytest.skip('Docker Compose CLI is required')
+    for filename in ('compose.yaml', *overlays):
+        shutil.copyfile(ROOT / filename, tmp_path / filename)
+    override = 'compose.override.yaml'
+    (tmp_path / override).write_text('services:\n  app:\n    ports: !override ["127.0.0.1:8010:8000"]\n')
+    public = 'https://notes.example.com' if overlays else 'http://localhost:8010'
+    body = re.sub(r'^PUBLIC_URL=.*$', 'PUBLIC_URL=' + public, fresh_env.read_text(), flags=re.MULTILINE)
+    if overlays:
+        body += 'COMPOSE_PROJECT_NAME=existing-space\nSITE_DOMAIN=notes.example.com\n'
+        body += 'COMPOSE_FILE=' + os.pathsep.join(('compose.yaml', *overlays, override)) + '\n'
+    fresh_env.write_text(body)
+    result = subprocess.run(['docker', 'compose', '--env-file', '.env', 'config', '--format', 'json'],
+                            cwd=tmp_path, env=clean_environment(), capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, 'Compose configuration failed'
+    config = json.loads(result.stdout)
+    assert config['name'] == ('existing-space' if overlays else 'drg-space')
+    assert set(config['services']) == ({'app', 'postgres', 'caddy'} if overlays else {'app'})
+    assert config['volumes']['drg-data']['name'] == config['name'] + '_drg-data'
+    app = config['services']['app']
+    assert app['environment']['PUBLIC_URL'] == public
+    assert len(app['ports']) == 1
+    port = app['ports'][0]
+    assert (port['host_ip'], port['published'], port['target']) == ('127.0.0.1', '8010', 8000)
 
 
 def test_legacy_runtime_keeps_default_schema_when_setting_is_absent(tmp_path, monkeypatch):
