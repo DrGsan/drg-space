@@ -44,16 +44,17 @@ This repository contains the server, web client and installable Web App.
 
 ## Quick start
 
-Use Python 3.15 to generate the configuration and Docker Compose v2 to run the application. Clone the repository URL supplied by your maintainer into `drg-space`, then:
+For a new local installation with encrypted SQLite, use Git, Bash, Python 3 and Docker Compose v2 or newer. For PostgreSQL, HTTPS, a different port or an existing installation, follow [Installation](INSTALL.md) before starting.
 
 ```sh
+git clone https://github.com/DrGsan/drg-space.git
 cd drg-space
 python3 scripts/init-env.py
-docker compose up -d --build
-docker compose ps
+bash setup.bash start
+bash setup.bash status
 ```
 
-Open http://localhost:8000. Read `SETUP_TOKEN` from your local `.env`, create the first owner account, enroll 2FA and save its recovery codes. Never commit `.env` or send its contents to a support channel.
+The generator creates `.env` and `setup.bash`. When the app is healthy, open http://localhost:8000. Read `SETUP_TOKEN` from your local `.env`, create the first owner account, enroll 2FA and save its recovery codes. Never commit `.env` or send its contents to a support channel.
 
 Weather requests identify the deployment using PUBLIC_URL or the optional WEATHER_USER_AGENT setting. Configure your own reachable contact identity and follow the provider terms linked in .env.example.
 
@@ -71,7 +72,7 @@ Weather requests identify the deployment using PUBLIC_URL or the optional WEATHE
 
 ## Compatibility and dependencies
 
-Use Python 3.15 and Docker Compose v2 for installation; frontend development also requires Node.js 26. Existing deployments retain their Compose project name, overlay files, working `.env`, database schema, encryption keys and volumes. Follow [updates](docs/updates.md) when changing versions.
+The Docker build supplies Python 3.15 and Node.js 26. Existing deployments retain their Compose project name, overlay files, working `.env`, database schema, encryption keys and volumes. Follow [updates](docs/updates.md) when changing versions.
 
 ### Optional services
 

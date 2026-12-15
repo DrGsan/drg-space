@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Usage: bash setup.bash {start|stop|restart|update|status|help}
+  start    Build and start all selected services and wait for health checks.
+  stop     Stop the services and keep containers and data.
+  restart  Restart the existing containers with their current configuration.
+  update   Rebuild and apply the checked-out release. Fetch the code separately.
+  status   Show all services, published ports and health.
+  help     Show this message.
+Compose reads .env, including COMPOSE_PROJECT_NAME, COMPOSE_FILE and DRG_SPACE_PORT.
+After editing .env, use start to apply changes. See INSTALL.md for examples.
+HELP
+}
+
+if (( $# > 1 )); then usage >&2; exit 2; fi
+case "${1-help}" in
+    start|update) set -- up -d --build --wait ;;
+    stop)         set -- stop ;;
+    restart)      set -- restart ;;
+    status)       set -- ps --all ;;
+    help|-h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+unset CDPATH
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+if [[ ! -f .env || ! -f compose.yaml ]]; then
+    echo "Missing .env or compose.yaml next to setup.bash. Check the installation directory." >&2
+    exit 1
+fi
+# Let Compose resolve variables and merge the same files on every operation.
+# Treat .env as configuration, never as shell commands.
+exec docker compose --env-file .env "$@"

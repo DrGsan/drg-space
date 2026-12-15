@@ -39,7 +39,7 @@ services:
       OPENAI_NOTES_MODEL: ${OPENAI_NOTES_MODEL:-}
       FAMILY_PHOTO_URL: ${FAMILY_PHOTO_URL:-}
       FAMILY_PHOTO_TOKEN: ${FAMILY_PHOTO_TOKEN:-}
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8000}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${DRG_SPACE_PORT:-8000}}
       NOTION_SYNC_ENABLED: ${NOTION_SYNC_ENABLED:-false}
       NOTION_OAUTH_CLIENT_ID: ${NOTION_OAUTH_CLIENT_ID:-}
       NOTION_OAUTH_CLIENT_SECRET: ${NOTION_OAUTH_CLIENT_SECRET:-}
@@ -66,7 +66,7 @@ services:
       AUTH_BAN_SECONDS: ${AUTH_BAN_SECONDS:-900}
       AUTH_MAX_BAN_SECONDS: ${AUTH_MAX_BAN_SECONDS:-86400}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${DRG_SPACE_PORT:-8000}:8000"
     volumes:
       - drg-data:/data
     security_opt:

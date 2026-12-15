@@ -52,8 +52,8 @@ def run():
             raise RuntimeError('Remove this run\'s stale native fixture and completion sentinel before starting.')
     with tempfile.TemporaryDirectory(prefix='drg-federation-prototype-') as temporary:
         root = Path(temporary)
-        source, fixtures, state, data = (root / name for name in ('context', 'fixtures', 'state', 'data'))
-        for directory in (source, fixtures, state, data, state / 'attack', data / 'alice', data / 'bob'):
+        source, fixtures, state = (root / name for name in ('context', 'fixtures', 'state'))
+        for directory in (source, fixtures, state, state / 'attack'):
             directory.mkdir(mode=0o700)
         context(source)
         recipe.fixtures(fixtures, client_auth=True)
@@ -90,7 +90,7 @@ def run():
                 json.dump(config, output)
         environment = {name: value for name, value in os.environ.items() if not name.startswith('COMPOSE_')}
         environment.update(FEDERATION_TEST_IMAGE=image, FEDERATION_TEST_FIXTURES=str(fixtures),
-                           FEDERATION_TEST_STATE=str(state), FEDERATION_TEST_DATA=str(data),
+                           FEDERATION_TEST_STATE=str(state),
                            FEDERATION_TEST_UID=str(os.getuid()), FEDERATION_TEST_GID=str(os.getgid()))
         compose = ['docker', 'compose', '--env-file', os.devnull, '--project-name', project,
                    '--file', str(RECIPE / 'prototype.compose.yaml')]

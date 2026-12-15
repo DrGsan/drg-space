@@ -145,12 +145,12 @@ class Backups:
         for asset in assets:
             if not re.fullmatch(r'[a-f0-9]{32}',asset['id']):raise BackupError('Некорректный идентификатор изображения.')
             total+=asset['size']
-            if total>MAX_BACKUP:raise BackupError('Данные превышают лимит одной копии: 512 Мб.')
+            if total>MAX_BACKUP:raise BackupError('Данные превышают ARCHIVE_MAX_GB.')
             body=self.media.read(asset['id'])
             if len(body)!=asset['size']:raise BackupError('Некорректный размер изображения.')
             self.stage_write(directory,'media/'+asset['id'],body)
             files.append({'id':asset['id'],'size':len(body),'sha256':hashlib.sha256(body).hexdigest()})
-        if total>MAX_BACKUP:raise BackupError('Данные превышают лимит одной копии: 512 Мб.')
+        if total>MAX_BACKUP:raise BackupError('Данные превышают ARCHIVE_MAX_GB.')
         staged=FileStore(directory,self.staging,backend='local',bind=False);stored=[]
         for row in objects:
             writer=staged.writer(row['object_id'])

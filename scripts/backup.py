@@ -13,6 +13,9 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from dotenv import load_dotenv
 from cryptography.fernet import Fernet
+
+# The archive size limit is read when app.archive_stream is imported.
+load_dotenv(Path(__file__).resolve().parents[1]/'.env')
 from app.database import Database
 from app.data_crypto import StorageError
 from app.backups import Backups,BackupError
@@ -29,7 +32,6 @@ def main():
     if output.exists():parser.error('Output already exists.')
     password=Path(args.password_file).read_text().rstrip('\r\n') if args.password_file else getpass.getpass('Archive password: ')
     if not 12<=len(password)<=256:parser.error('Archive password must contain 12–256 characters.')
-    load_dotenv(Path(__file__).resolve().parents[1]/'.env')
     root=Path(os.getenv('DATA_DIR','./data'));secret=os.getenv('APP_SECRET','')
     if len(secret)<32:raise StorageError('APP_SECRET is required to make portable 2FA backups.')
     database=Database(root)
