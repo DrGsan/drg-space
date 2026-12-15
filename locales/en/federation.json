@@ -1,4 +1,5 @@
 {
+  "externalFriend": "External friend",
   "invalidProtectedData": "Invalid protected data.",
   "nonNumericValueInProtectedRequest": "Non-numeric value in protected request.",
   "unsupportedProtectedRequestData": "Unsupported protected request data.",

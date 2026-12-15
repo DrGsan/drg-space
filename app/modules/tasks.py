@@ -314,6 +314,93 @@ def validate_task_archive(c, fail):
         # Archives from previous releases can contain up to five levels.
         if item['id'] in chain or len(chain)+1>5: fail()
 
+def _checked(model, values, fail):
+    try: return model.model_validate(values)
+    except ValueError as error: fail(422,str(error))
+
+def create_list_task(c, target, data, now, fail):
+    _prepare(c,target['owner_id'],now())
+    if c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(target['owner_id'],)).fetchone()[0]>=MAX_TASKS: fail(422,localized_message('maximum5000RemindersPerAccount'))
+    tree = _tree(c,target['id']); tid = secrets.token_urlsafe(12)
+    chain = _check_tree(tree,tid,data.parent_id,[tid],fail)
+    insert_task(c,target,data,tid,now())
+    _uncheck_ancestors(c,chain)
+    return serialize_task(_task_row(c,tid),task_order.positions(c,target['id']).get(tid,0))
+
+def update_list_task(c, row, data, access, default_id, now, fail):
+    tid = row['id']
+    if data.version is not None and data.version!=row['version']: fail(409,localized_message('theReminderHasAlreadyBeenModifiedRefreshThe'))
+    changes = data.model_dump(exclude_unset=True,exclude={'version'})
+    snapshot = serialize_task(row); values = {key:snapshot[key] for key in Task.model_fields}; values['done'] = bool(values['done'])
+    if 'list_id' in changes and changes['list_id']!=row['list_id'] and 'parent_id' not in changes: changes['parent_id']=None
+    updated = _checked(Task,values | changes,fail)
+    target = access(updated.list_id or default_id); _prepare(c,target['owner_id'],now())
+    source_tree = _tree(c,row['list_id']); moving = descendants(source_tree,tid)
+    target_tree = source_tree if target['id']==row['list_id'] else _tree(c,target['id']) | {key:source_tree[key] for key in moving}
+    chain = _check_tree(target_tree,tid,updated.parent_id,moving,fail) if updated.parent_id!=row['parent_id'] or target['id']!=row['list_id'] else _parent_chain(target_tree,updated.parent_id,fail)
+    if target['owner_id']!=row['user_id'] and c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(target['owner_id'],)).fetchone()[0]+len(moving)>MAX_TASKS: fail(422,localized_message('maximum5000RemindersPerAccount'))
+    for child in moving:
+        if target['id']!=row['list_id']:
+            c.execute('UPDATE tasks SET user_id=? WHERE id=?',(target['owner_id'],child))
+            c.execute('UPDATE task_details SET list_id=?,version=version+1 WHERE task_id=?',(target['id'],child))
+    c.execute('UPDATE tasks SET title=?,day=? WHERE id=?',(updated.title,updated.day or '',tid))
+    c.execute('UPDATE task_details SET parent_id=?,payload=?,version=version+1 WHERE task_id=?',(updated.parent_id,_dump(updated.model_dump(include=set(TaskPayload.model_fields))),tid))
+    if 'done' in changes:
+        completed_now=now()
+        for child in moving if updated.done else [tid]:
+            at=None
+            if updated.done:
+                previous=c.execute('SELECT t.done,d.completed_at FROM tasks t JOIN task_details d ON d.task_id=t.id WHERE t.id=?',(child,)).fetchone()
+                # Existing completions keep their own history. Legacy
+                # completions without a stamp retain the task-day fallback.
+                if previous['done']:
+                    if _valid_completed_at(previous['completed_at']):at=previous['completed_at']
+                else:at=completed_now
+            c.execute('UPDATE tasks SET done=? WHERE id=?',(int(updated.done),child))
+            c.execute('UPDATE task_details SET completed_at=?,version=version+1 WHERE task_id=?',(at,child))
+    if target['id']!=row['list_id']: task_order.transfer(c,row['list_id'],target['id'],moving)
+    if updated.parent_id!=row['parent_id'] or target['id']!=row['list_id']: task_order.append(c,target['id'],updated.parent_id,tid)
+    if not updated.done or updated.parent_id!=row['parent_id'] or target['id']!=row['list_id']: _uncheck_ancestors(c,chain)
+    return serialize_task(_task_row(c,tid),task_order.positions(c,target['id']).get(tid,0)) | {'ok':True}
+
+def move_list_task(c, row, data, fail):
+    tid = row['id']
+    if data.revision != task_order.revision(c,row['list_id']):
+        fail(409,localized_message('taskMoveConflict'))
+    tree = _tree(c,row['list_id']); moving = descendants(tree,tid)
+    chain = (_check_tree(tree,tid,data.parent_id,moving,fail) if data.parent_id!=row['parent_id']
+             else _parent_chain(tree,data.parent_id,fail))
+    rows = [dict(r) for r in c.execute('SELECT t.id,t.created,d.parent_id,d.payload FROM tasks t JOIN task_details d ON d.task_id=t.id WHERE d.list_id=?',(row['list_id'],))]
+    positions=task_order.positions(c,row['list_id'])
+    siblings = sorted((r for r in rows if r['parent_id']==data.parent_id and r['id']!=tid),key=lambda r:task_order.ordered(r,positions))
+    ids = [r['id'] for r in siblings]
+    if data.before_id is not None and data.before_id not in ids:
+        fail(422,localized_message('taskMoveInvalidTarget'))
+    ids.insert(ids.index(data.before_id) if data.before_id else len(ids),tid)
+    previous = [r['id'] for r in sorted((r for r in rows if r['parent_id']==data.parent_id),key=lambda r:task_order.ordered(r,positions))]
+    if data.parent_id!=row['parent_id'] or ids!=previous:
+        changed = []
+        for position, identity in enumerate(ids,1):
+            if positions.get(identity,0)!=position or identity==tid and row['parent_id']!=data.parent_id:
+                positions[identity] = position; changed.append(identity)
+        if data.parent_id!=row['parent_id']:
+            c.execute('UPDATE task_details SET parent_id=? WHERE task_id=?',(data.parent_id,tid))
+        # Reordering a long list must not issue one network round trip
+        # per sibling while holding the transaction's write lock.
+        for start in range(0,len(changed),200):
+            batch=changed[start:start+200]
+            c.execute('UPDATE task_details SET version=version+1 WHERE task_id IN ('+','.join('?' for _ in batch)+')',tuple(batch))
+        task_order.save(c,row['list_id'],positions)
+        if data.parent_id!=row['parent_id']: _uncheck_ancestors(c,chain)
+    return {'ok':True,'revision':task_order.revision(c,row['list_id'])}
+
+def delete_list_task(c, row):
+    tid = row['id']
+    for child in reversed(descendants(_tree(c,row['list_id']),tid)): c.execute('DELETE FROM tasks WHERE id=?',(child,))
+    task_order.save(c,row['list_id'],task_order.positions(c,row['list_id']))
+    return {'ok':True}
+
+
 def create_tasks_router(db, ready, now, fail):
     router = Router()
     def prepare(c, session, request):
@@ -404,7 +491,8 @@ def create_tasks_router(db, ready, now, fail):
             present = c.execute('SELECT 1 FROM task_list_members WHERE list_id=? AND user_id=?',(lid,data.user_id)).fetchone()
             invitations=pending(c,lid,now())
             if not present and not any(item['recipient_id']==data.user_id for item in invitations):
-                if c.execute('SELECT COUNT(*) FROM task_list_members WHERE list_id=?',(lid,)).fetchone()[0]+len(invitations)>=49: fail(422,localized_message('maximum50ParticipantsInTheList'))
+                from app.federation.task_lists import participants
+                if participants(c,uid,lid,now())>=49: fail(422,localized_message('maximum50ParticipantsInTheList'))
                 create(c,row,data.user_id,now())
             c.execute('UPDATE task_lists SET updated=?,version=version+1 WHERE id=?',(now(),lid))
             return serialize_list(c,task_list_access(c,lid,uid,fail),uid,now())
@@ -416,7 +504,8 @@ def create_tasks_router(db, ready, now, fail):
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); invitation=get(c,lid,iid,now())
             if not invitation or invitation['recipient_id']!=uid: fail(404,localized_message('taskInvitationUnavailable'))
-            if c.execute('SELECT COUNT(*) FROM task_list_members WHERE list_id=?',(lid,)).fetchone()[0]>=49: fail(422,localized_message('maximum50ParticipantsInTheList'))
+            from app.federation.task_lists import participants
+            if participants(c,invitation['sender_id'],lid,now())>49: fail(422,localized_message('maximum50ParticipantsInTheList'))
             c.execute('INSERT OR IGNORE INTO task_list_members VALUES(?,?,?)',(lid,uid,now()))
             c.execute('DELETE FROM app_settings WHERE key=?',(key(lid,iid),))
             c.execute('UPDATE task_lists SET updated=?,version=version+1 WHERE id=?',(now(),lid))
@@ -455,52 +544,15 @@ def create_tasks_router(db, ready, now, fail):
         session = ready(request); uid = session['user_id']
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); default = prepare(c,session,request)
-            target = task_list_access(c,data.list_id or default['id'],uid,fail); _prepare(c,target['owner_id'],now())
-            if c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(target['owner_id'],)).fetchone()[0]>=MAX_TASKS: fail(422,localized_message('maximum5000RemindersPerAccount'))
-            tree = _tree(c,target['id']); tid = secrets.token_urlsafe(12)
-            chain = _check_tree(tree,tid,data.parent_id,[tid],fail)
-            insert_task(c,target,data,tid,now())
-            _uncheck_ancestors(c,chain)
-            return serialize_task(_task_row(c,tid),task_order.positions(c,target['id']).get(tid,0))
+            target = task_list_access(c,data.list_id or default['id'],uid,fail)
+            return create_list_task(c,target,data,now,fail)
 
     @router.patch('/api/tasks/{tid}')
     def update_task(tid: str, data: TaskUpdate, request: Request):
         session = ready(request); uid = session['user_id']
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); prepare(c,session,request); row = owned_task(c,tid,uid)
-            if data.version is not None and data.version!=row['version']: fail(409,localized_message('theReminderHasAlreadyBeenModifiedRefreshThe'))
-            changes = data.model_dump(exclude_unset=True,exclude={'version'})
-            snapshot = serialize_task(row); values = {key:snapshot[key] for key in Task.model_fields}; values['done'] = bool(values['done'])
-            if 'list_id' in changes and changes['list_id']!=row['list_id'] and 'parent_id' not in changes: changes['parent_id']=None
-            updated = checked(Task,values | changes)
-            target = task_list_access(c,updated.list_id or 'default_'+uid,uid,fail); _prepare(c,target['owner_id'],now())
-            source_tree = _tree(c,row['list_id']); moving = descendants(source_tree,tid)
-            target_tree = source_tree if target['id']==row['list_id'] else _tree(c,target['id']) | {key:source_tree[key] for key in moving}
-            chain = _check_tree(target_tree,tid,updated.parent_id,moving,fail) if updated.parent_id!=row['parent_id'] or target['id']!=row['list_id'] else _parent_chain(target_tree,updated.parent_id,fail)
-            if target['owner_id']!=row['user_id'] and c.execute('SELECT COUNT(*) FROM tasks WHERE user_id=?',(target['owner_id'],)).fetchone()[0]+len(moving)>MAX_TASKS: fail(422,localized_message('maximum5000RemindersPerAccount'))
-            for child in moving:
-                if target['id']!=row['list_id']:
-                    c.execute('UPDATE tasks SET user_id=? WHERE id=?',(target['owner_id'],child))
-                    c.execute('UPDATE task_details SET list_id=?,version=version+1 WHERE task_id=?',(target['id'],child))
-            c.execute('UPDATE tasks SET title=?,day=? WHERE id=?',(updated.title,updated.day or '',tid))
-            c.execute('UPDATE task_details SET parent_id=?,payload=?,version=version+1 WHERE task_id=?',(updated.parent_id,_dump(updated.model_dump(include=set(TaskPayload.model_fields))),tid))
-            if 'done' in changes:
-                completed_now=now()
-                for child in moving if updated.done else [tid]:
-                    at=None
-                    if updated.done:
-                        previous=c.execute('SELECT t.done,d.completed_at FROM tasks t JOIN task_details d ON d.task_id=t.id WHERE t.id=?',(child,)).fetchone()
-                        # Existing completions keep their own history. Legacy
-                        # completions without a stamp retain the task-day fallback.
-                        if previous['done']:
-                            if _valid_completed_at(previous['completed_at']):at=previous['completed_at']
-                        else:at=completed_now
-                    c.execute('UPDATE tasks SET done=? WHERE id=?',(int(updated.done),child))
-                    c.execute('UPDATE task_details SET completed_at=?,version=version+1 WHERE task_id=?',(at,child))
-            if target['id']!=row['list_id']: task_order.transfer(c,row['list_id'],target['id'],moving)
-            if updated.parent_id!=row['parent_id'] or target['id']!=row['list_id']: task_order.append(c,target['id'],updated.parent_id,tid)
-            if not updated.done or updated.parent_id!=row['parent_id'] or target['id']!=row['list_id']: _uncheck_ancestors(c,chain)
-            return serialize_task(_task_row(c,tid),task_order.positions(c,target['id']).get(tid,0)) | {'ok':True}
+            return update_list_task(c,row,data,lambda lid:task_list_access(c,lid,uid,fail),'default_'+uid,now,fail)
 
     @router.post('/api/tasks/{tid}/move')
     def move_task(tid: str, data: TaskMove, request: Request):
@@ -509,42 +561,13 @@ def create_tasks_router(db, ready, now, fail):
             # SQLite write lock / PostgreSQL transaction advisory lock also
             # serializes the existing create/update/delete routes.
             c.execute('BEGIN IMMEDIATE'); prepare(c,session,request); row = owned_task(c,tid,uid)
-            if data.revision != task_order.revision(c,row['list_id']):
-                fail(409,localized_message('taskMoveConflict'))
-            tree = _tree(c,row['list_id']); moving = descendants(tree,tid)
-            chain = (_check_tree(tree,tid,data.parent_id,moving,fail) if data.parent_id!=row['parent_id']
-                     else _parent_chain(tree,data.parent_id,fail))
-            rows = [dict(r) for r in c.execute('SELECT t.id,t.created,d.parent_id,d.payload FROM tasks t JOIN task_details d ON d.task_id=t.id WHERE d.list_id=?',(row['list_id'],))]
-            positions=task_order.positions(c,row['list_id'])
-            siblings = sorted((r for r in rows if r['parent_id']==data.parent_id and r['id']!=tid),key=lambda r:task_order.ordered(r,positions))
-            ids = [r['id'] for r in siblings]
-            if data.before_id is not None and data.before_id not in ids:
-                fail(422,localized_message('taskMoveInvalidTarget'))
-            ids.insert(ids.index(data.before_id) if data.before_id else len(ids),tid)
-            previous = [r['id'] for r in sorted((r for r in rows if r['parent_id']==data.parent_id),key=lambda r:task_order.ordered(r,positions))]
-            if data.parent_id!=row['parent_id'] or ids!=previous:
-                changed = []
-                for position, identity in enumerate(ids,1):
-                    if positions.get(identity,0)!=position or identity==tid and row['parent_id']!=data.parent_id:
-                        positions[identity] = position; changed.append(identity)
-                if data.parent_id!=row['parent_id']:
-                    c.execute('UPDATE task_details SET parent_id=? WHERE task_id=?',(data.parent_id,tid))
-                # Reordering a long list must not issue one network round trip
-                # per sibling while holding the transaction's write lock.
-                for start in range(0,len(changed),200):
-                    batch=changed[start:start+200]
-                    c.execute('UPDATE task_details SET version=version+1 WHERE task_id IN ('+','.join('?' for _ in batch)+')',tuple(batch))
-                task_order.save(c,row['list_id'],positions)
-                if data.parent_id!=row['parent_id']: _uncheck_ancestors(c,chain)
-            return {'ok':True,'revision':task_order.revision(c,row['list_id'])}
+            return move_list_task(c,row,data,fail)
 
     @router.delete('/api/tasks/{tid}')
     def delete_task(tid: str, request: Request):
         session = ready(request); uid = session['user_id']
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); prepare(c,session,request); row = owned_task(c,tid,uid)
-            for child in reversed(descendants(_tree(c,row['list_id']),tid)): c.execute('DELETE FROM tasks WHERE id=?',(child,))
-            task_order.save(c,row['list_id'],task_order.positions(c,row['list_id']))
-        return {'ok':True}
+            return delete_list_task(c,row)
 
     return router

@@ -82,6 +82,10 @@ def purge_service_records(c,stamp):
     purge_federation_requests(c,stamp)
     from app.federation.reminders import purge as purge_federated_reminders
     purge_federated_reminders(c,stamp)
+    from app.federation.task_lists import purge as purge_federated_task_lists
+    purge_federated_task_lists(c,stamp)
+    from app.federation.task_list_notices import purge as purge_federated_list_notices
+    purge_federated_list_notices(c,stamp)
     from app.tracker_lifecycle import purge as purge_tracker_projects
     purge_tracker_projects(c,stamp)
     from app.tracker_issue_lifecycle import purge as purge_tracker_issues

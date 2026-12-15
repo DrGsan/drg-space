@@ -14,63 +14,53 @@ try{
   await page.addScriptTag({content:outputFiles[0].text});
   await page.evaluate(()=>{
     const self='a'.repeat(32),peer='b'.repeat(32),actor='c'.repeat(32),now=Math.floor(Date.now()/1000);
-    const contact={peer_id:peer,actor_id:actor,display_name:'Друг',origin:'https://remote.test',status:'accepted'};
+    const contact={id:peer+':'+actor,peer_id:peer,actor_id:actor,display_name:'Друг',origin:'https://remote.test'};
     const task={id:'local-task',list_id:'local-list',parent_id:null,title:'Свой билет',notes:'Открыть файл',
       day:'2030-07-14',time:'12:00',done:false,flagged:false,priority:0,url:'',tags:[],created:now,version:1,position:0};
     const list={id:task.list_id,name:'Мои напоминания',owner:true,owner_id:self,is_default:true,members:[],invitations:[]};
-    const offer={id:'d'.repeat(32),peer_id:peer,actor_id:actor,name:'Друг',status:'pending',revision:2,
-      expires:now+86400,reminder:{...task,title:'Билет от друга'}};
-    const inbox=[offer],outbox=[],tasks=[task];
+    const offer={id:'d'.repeat(32),status:'active',
+      list:{...list,id:'remote-list',name:'Общая поездка'}};
+    const remoteTask={...task,id:'received-task',list_id:'remote-list',title:'Билет от друга'};
+    const managed=[];
     window.transfers=[];
-    const ctx={state:{me:{id:self,federation_enabled:true},tasksFocus:{kind:'smart',id:'all'}},navigate(){},toast(){},
-      modal(html){
-        const dialog=document.createElement('dialog');
-        dialog.innerHTML='<button class="modal-close">×</button>'+html;
-        dialog.querySelector('.modal-close').onclick=()=>dialog.remove();
-        document.body.append(dialog);dialog.showModal();return dialog;
-      },
+    const ctx={state:{me:{id:self,federation_enabled:true},tasksFocus:{kind:'list',id:'local-list'}},navigate(){},toast(){},
       async api(path,method,payload){
-        if(path==='/tasks')return tasks;
+        if(path==='/tasks')return [task];
         if(path==='/task-lists')return [list];
         if(path==='/task-lists/friends')return [];
-        if(path==='/federation/contacts')return {contacts:[contact]};
-        if(path==='/federation/reminders'&&method==='POST'){
+        if(path==='/federation/task-lists')return {friends:[contact],managed};
+        if(path==='/federation/task-lists/local-list/members'&&method==='POST'){
           transfers.push(payload);
-          const item={...contact,...payload,name:'Друг',title:task.title,status:'pending',action:'offer',delivery:'queued',revision:1};
-          outbox.push(item);return item;
+          managed.push({id:'e'.repeat(32),list_id:list.id,status:'pending',person:contact});return {ok:true};
         }
-        if(path==='/federation/reminders')return {incoming:[...inbox],outgoing:[...outbox]};
-        if(path.endsWith('/accept')){
-          transfers.push(payload);
-          inbox.length=0;tasks.push({...task,id:'received-task',title:offer.reminder.title});
-          return {status:'accepted'};
-        }
-        if(path.endsWith('/cancel')){
-          outbox[0].status='cancelled';return {status:'cancelled'};
+        if(path.startsWith('/federation/task-lists/peer/')){
+          const {action,data}=payload;
+          if(action==='catalog')return {items:[offer]};
+          if(action==='tasks')return {items:[remoteTask],next:null};
+          if(action==='update'){
+            transfers.push(data);
+            Object.assign(remoteTask,data.task,{version:remoteTask.version+1});return remoteTask;
+          }
         }
         throw Error('Unexpected request: '+path);
       }};
     SpaceReminders.mountTaskWorkspace(document.querySelector('#reminders'),ctx);
   });
-  const trigger=page.locator('[data-federated-reminders]');
-  await trigger.locator('.federated-reminder-badge').getByText('1',{exact:true}).waitFor();
   await page.locator('.tasks-row-title[data-select-task="local-task"]').click();
-  await page.locator('[data-share-federated-reminder]').click();
-  await page.locator('dialog').getByText('Открыть файл',{exact:true}).waitFor();
-  await page.locator('dialog button[type=submit]').click();
-  await page.locator('dialog').waitFor({state:'detached'});
-  const transfer=await page.evaluate(()=>transfers[0]);
-  assert.equal(transfer.task_id,'local-task');
-  assert.equal(transfer.task_version,1);
-  assert.equal(transfer.peer_id,'b'.repeat(32));
-  assert.match(transfer.id,/^[a-f0-9]{32}$/);
+  assert.equal(await page.locator('[data-share-federated-reminder]').count(),0);
+  await page.locator('[data-list-settings]').click();
+  const share=page.locator('[data-share-task-list]');
+  await share.locator('select').locator('option').getByText(/Внешний друг.*remote.test/).waitFor({state:'attached'});
+  await share.locator('select').selectOption({index:1});
+  await share.locator('button[type=submit]').click();
+  await page.locator('[data-cancel-list-invitation]').waitFor();
+  assert.equal(await page.evaluate(()=>transfers[0].peer_id),'b'.repeat(32));
 
-  await trigger.click();
-  await page.locator('[data-incoming] [data-reminder-action=accept]').click();
+  await page.locator('[data-task-list]').getByText('Общая поездка',{exact:true}).click();
   await page.locator('.tasks-row-title').getByText('Билет от друга',{exact:true}).waitFor();
-  await trigger.locator('.federated-reminder-badge').waitFor({state:'hidden'});
-  assert.equal(await page.evaluate(()=>transfers[1].revision),2);
-  await page.locator('[data-outgoing] [data-reminder-action=cancel]').click();
-  await page.locator('[data-outgoing]').getByText(/Отозвано/).waitFor();
-  console.log('Federated reminders: preview, explicit send, pending badge, acceptance and withdrawal passed.');
+  await page.locator('[data-task-view-description]').getByText(/Внешний друг.*remote.test/).waitFor();
+  await page.locator('[data-task-done]').click();
+  await page.waitForFunction(()=>transfers.some(item=>item.list_id==='remote-list'&&item.task_id==='received-task'&&item.task.done===true));
+  await page.locator('[data-task-save-status]').getByText(/Сохранено/).waitFor();
+  console.log('External friend appears in the shared list picker; live grant and task editing use the usual workspace.');
 }finally{await browser.close();}

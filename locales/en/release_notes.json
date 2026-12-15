@@ -1,4 +1,8 @@
 {
+  "release5_7_3_rc_1Title": "Share reminder lists with friends on other servers",
+  "release5_7_3_rc_1Change1": "Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.",
+  "release5_7_3_rc_1Change2": "External friends show their server in list settings, People and groups, and the conversation header.",
+  "release5_7_3_rc_1Change3": "Accept or decline invitations in the regular notification inbox. Delivery retries after a connection problem.",
   "release5_7_2Title": "Faster conversations, reminders and account reports",
   "release5_7_2Change1": "Messages and People and groups load with fewer database calls when you belong to many conversations.",
   "release5_7_2Change2": "Searching messages and marking a conversation as read now process matching records in batches.",
