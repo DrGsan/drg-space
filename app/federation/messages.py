@@ -20,19 +20,26 @@ NOTICE = 'federation_message'
 FILE_PREFIX = '\0DRG-FILE-1\n'
 
 
-def validate_payload(payload):
-    if (not isinstance(payload, dict) or set(payload) not in ({'message_id','text'}, {'message_id','text','attachment'}) or not isinstance(payload['message_id'], str) or
+def attachments(content):
+    """Keep the original single-file wire format and signed payload intact."""
+    return [content['attachment']] if 'attachment' in content else content.get('attachments', [])
+
+
+def validate_payload(payload, *, upload=False):
+    fields = {'message_id','text'}
+    if (not isinstance(payload, dict) or set(payload) not in (fields, fields | {'attachment'}, fields | {'attachments'}) or
+            not isinstance(payload['message_id'], str) or
             not IDENTITY.fullmatch(payload['message_id']) or not isinstance(payload['text'], str) or
-            len(payload['text']) > MAX_LENGTH or ('attachment' not in payload and not payload['text'].strip()) or
+            len(payload['text']) > MAX_LENGTH or (set(payload)==fields and not payload['text'].strip()) or
             '\0' in payload['text']):
         raise FederationError('federated_message_invalid')
     try:
         payload['text'].encode('utf-8')
     except UnicodeEncodeError:
         raise FederationError('federated_message_invalid') from None
-    if 'attachment' in payload:
-        from .message_files import validate_attachment
-        validate_attachment(payload['attachment'])
+    if set(payload)!=fields:
+        from .message_files import validate_attachments
+        validate_attachments(attachments(payload), upload=upload)
 
 
 def decode(body):
@@ -41,15 +48,13 @@ def decode(body):
 
 def present(row):
     content = decode(row['body'])
-    result = dict(row) | {'body':content['text']}
-    if 'attachment' in content:
-        result['attachment'] = content['attachment']
-    return result
+    content['body'] = content.pop('text')
+    return dict(row) | content
 
 
 def preview(body):
     content = decode(body)
-    return content['text'] or content.get('attachment',{}).get('name','')
+    return content['text'] or ', '.join(file['name'] for file in attachments(content))
 
 
 def enabled(database, uid):
@@ -70,9 +75,9 @@ def persist(service, connection, peer_id, intent, *, incoming):
     uid, actor_id = ((intent.target_actor_id, intent.actor_id) if incoming else
                      (intent.actor_id, intent.target_actor_id))
     db = authorize(service, connection, uid, peer_id, actor_id)
-    if not incoming and 'attachment' in intent.payload:
-        from .message_files import outgoing_attachment
-        outgoing_attachment(db,uid,peer_id,actor_id,intent.payload)
+    if not incoming and attachments(intent.payload):
+        from .message_files import verify_outgoing
+        verify_outgoing(db,uid,peer_id,actor_id,intent.payload)
     return save_message(db, uid, peer_id, actor_id, intent.payload, incoming=incoming)
 
 
@@ -80,8 +85,9 @@ def save_message(db, uid, peer_id, actor_id, payload, *, incoming):
     address = (uid, peer_id, actor_id, int(incoming), payload['message_id'])
     stamp = int(time.time())
     body = payload['text']
-    if 'attachment' in payload:
-        body = FILE_PREFIX + json.dumps({'text':body,'attachment':payload['attachment']},ensure_ascii=False,sort_keys=True)
+    if attachments(payload):
+        content = {key:value for key,value in payload.items() if key!='message_id'}
+        body = FILE_PREFIX + json.dumps(content,ensure_ascii=False,sort_keys=True)
     inserted = db.execute('INSERT INTO federation_messages(owner_id,peer_id,actor_id,incoming,client_id,body,created,delivered,seen) '
                           'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,peer_id,actor_id,incoming,client_id) DO NOTHING',
                           (*address, body, stamp, int(incoming), int(not incoming)))
@@ -237,7 +243,7 @@ def install(service):
             for row in rows[:500]:
                 scanned += 1
                 item = present(row)
-                if query in item['body'].casefold() or query in item.get('attachment',{}).get('name','').casefold():
+                if query in item['body'].casefold() or any(query in file['name'].casefold() for file in attachments(item)):
                     items.append(item)
                 if len(items) == PAGE_SIZE:
                     break
@@ -270,7 +276,8 @@ def install(service):
             db = authorize(service, connection, uid, peer_id, actor_id)
             db.execute('DELETE FROM federation_messages WHERE owner_id=? AND peer_id=? AND actor_id=?',
                        (uid, peer_id, actor_id))
-            from .message_files import purge
+            from .message_files import discard_drafts, purge
+            discard_drafts(db,uid,peer_id,actor_id)
             purge(db,int(time.time()),uid)
             dismiss_notices(db, uid, peer_id, actor_id)
             prefs = chat_preferences.read(db, uid, peer_id, actor_id)
@@ -283,7 +290,7 @@ def install(service):
         uid = service.local_user()
         body, _ = service.body()
         validate_payload(body)
-        if 'attachment' in body:
+        if attachments(body):
             raise FederationError('federated_message_invalid')
         with service.state.transaction() as connection:
             db = authorize(service, connection, uid,peer_id,actor_id)

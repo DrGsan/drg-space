@@ -301,7 +301,7 @@ class Backups:
             from app.modules.calls import validate_call_archive
             validate_call_archive(source,invalid_social)
             from app.federation.archive import validate_archive as validate_federation_archive
-            validate_federation_archive(source,invalid_social)
+            validate_federation_archive(source,invalid_social,objects={item['id']:item['sha256'] for item in metadata.get('objects',[])})
             from app.chat_storage import validate_archive
             validate_archive(source,invalid_social)
             for row in source.execute('SELECT d.*,n.space_id,n.title,n.body,n.blocks FROM collaborative_docs d JOIN notes n ON n.id=d.note_id'):
@@ -394,8 +394,8 @@ class Backups:
         from app.modules.files import filename
         def invalid(*args):raise BackupError('Некорректное дерево файлов.')
         for row in rows.values():
-            from app.chat_storage import attachment_room
-            attachment=attachment_room(row['id'])
+            from app.chat_storage import is_chat_file
+            attachment=is_chat_file(row['id'])
             if not re.fullmatch(r'[a-zA-Z0-9_-]{16}',row['id']) and not attachment:invalid()
             if (row['deleted'] is None)!=(row['trash_batch'] is None):invalid()
             if row['deleted'] is not None:
