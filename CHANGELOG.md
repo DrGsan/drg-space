@@ -2,29 +2,20 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.8.0-rc.3] — 2026-12-15 — Simpler setup and updates
+## [5.8.0] — 2026-12-16 — Slow connections, shared reminder lists and chat attachments
 
+- On slow connections, Home and Messages can open while notes and reminders are loading. Space retries interrupted startup reads automatically.
 - Create the configuration and management script in one step. Change the local port without editing Compose files.
 - Keep your current settings and keys when adding the management script to an existing installation.
 - Offline backups now respect the archive size limit from your configuration file.
 - PostgreSQL and other services no longer compete with the bundled proxy for the same network address.
-
-- **Installation:** Keep the existing environment, volumes and Compose files. See INSTALL.md for the optional management script.
-
-## [5.8.0-rc.2] — 2026-12-15 — Files in federated chats and calendar alignment
-
 - Attach up to ten files of 50 MiB each to a private message to a friend on another Space server.
 - Selected dates are centered in the calendar widget, including days with event or reminder markers.
-
-- **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need attachment support. No database migration is required.
-
-## [5.7.3-rc.1] — 2026-12-15 — Share reminder lists with friends on other servers
-
 - Invite an external friend in the usual list settings. After acceptance, both people work on the same reminder list.
 - External friends show their server in list settings, People and groups, and the conversation header.
 - Accept or decline invitations in the regular notification inbox. Delivery retries after a connection problem.
 
-- **Installation:** Rebuild Space with the existing Compose settings and data volumes. Both servers need list sharing support. Previously accepted single reminders remain in the recipient’s list. Pending single-reminder offers expire on their original schedule.
+- **Installation:** Keep the existing configuration and volumes. No database migration is required. Upgrade both servers to share lists and attachments. See the update guide for proxy network changes.
 
 ## [5.7.2] — 2026-12-14 — Faster conversations, reminders and account reports
 

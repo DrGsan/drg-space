@@ -24,12 +24,22 @@ function wait(ms, signal) {
   });
 }
 
-export async function readStorage(api, path, signal) {
+export const connectionLost = error => error?.name === 'TimeoutError' || Boolean(error?.networkFailure);
+
+export async function readStorage(api, path, signal, {reconnect = false} = {}) {
+  let reconnected = false;
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     try {
-      return await api(path, 'GET', undefined, true, {}, {signal, timeoutMs:15000});
+      return await api(path, 'GET', undefined, true, {}, {signal, timeoutMs:reconnected?30000:15000});
     } catch (error) {
+      signal?.throwIfAborted();
+      // Only retry bootstrap reads. Never replay mutations, HTTP refusals or logout.
+      if (reconnect && !reconnected && connectionLost(error)) {
+        reconnected = true;
+        await wait(650, signal);
+        continue;
+      }
       if (!storageBusy(error) || attempt >= 4) throw error;
       const delay = retryDelay(error.retryAfter);
       if (delay === null) throw error;

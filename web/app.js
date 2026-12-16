@@ -23,7 +23,8 @@ import {mobileApp,mobileStart,mobileTabs,bindMobileViewport} from './core/mobile
 import {captureMobileTabs,restoreMobileTabs} from './core/mobile-tabs.js';
 import './mobile-app.css';
 import {abortable} from './core/request.js';
-import {readStorage} from './core/storage-read.js';
+import {readStorage,connectionLost} from './core/storage-read.js';
+import {workspaceData} from './core/workspace-data.js';
 import {workspaceView,rememberWorkspace,writeSession} from './core/navigation.js';
 import {sidebarIcon} from './core/sidebar-icons.js';
 import './workspace-chrome.css';
@@ -85,6 +86,11 @@ let acceptAccountLanguage=true;
 let sharedHandle;
 let workspaceUpdate;
 let workspaceLoad;
+let collections;
+function clearCollections(){
+  collections?.controller.abort();
+  collections=null;
+}
 let navigationRequest=0;
 let disposeAppearance;
 const canUseAssistant=()=>Boolean(state.me?.notes_assistant_enabled&&moduleEnabled(state,"notes"));
@@ -147,7 +153,7 @@ async function api(path, method = "GET", body, retry = true, extraHeaders = {}, 
       method,credentials:'same-origin',signal,
       headers:{'Content-Type':binary?'application/octet-stream':'application/json','X-CSRF-Token':csrfCookie()||csrf,'X-DrG-Language':locale(),'Accept-Language':locale(),'X-Time-Zone':Intl.DateTimeFormat().resolvedOptions().timeZone,'X-DrG-Client':navigator.standalone===true||window.matchMedia?.('(display-mode: standalone)').matches?'web-app':'web','X-DrG-Platform':/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1?'iPadOS':'',...extraHeaders},
       body:serialized,keepalive:path==='/dashboard/layout'&&method==='PUT'&&new TextEncoder().encode(serialized).length<60000,
-    }).catch(error=>{if(error.name==='TypeError')throw new Error(tText("app:unableToConnectToTheServerPleaseCheck"));throw error;});
+    }).catch(error=>{if(error.name==='TypeError')throw Object.assign(new Error(tText("app:unableToConnectToTheServerPleaseCheck")),{networkFailure:true});throw error;});
     let data;try{data=await r.json();}catch{
       data={detail:tText("app:theServerIsTemporarilyUnavailablePleaseTryAgain")};
       if(r.ok)throw Object.assign(new Error(data.detail),{status:502});
@@ -174,6 +180,7 @@ function authScreen(mode = "login", message = "", existingInvite = false) {
 }
 function renderAuthScreen(mode = "login", message = "", existingInvite = false) {
   workspaceLoad?.controller.abort();
+  clearCollections();
   setSeasonalAccount(null);
   acceptAccountLanguage=true;
   vaultController.clear();
@@ -319,6 +326,7 @@ async function logout() {
   // The server removed this session's subscriptions by cascade. Unsubscribe the
   // device only after logout succeeds (emergency policy can reject the action).
   workspaceLoad?.controller.abort();
+  clearCollections();
   await pushClient.logout();
   vaultController.clear();
   chatController.destroy();
@@ -340,8 +348,17 @@ async function logout() {
 }
 function readWorkspaceAccount(signal) {
   const workspace=location.pathname==='/'||location.pathname.startsWith('/page/');
-  return workspace?readStorage(api,'/me',signal):api('/me','GET',undefined,true,{}, {signal,timeoutMs:15000});
+  return workspace?readStorage(api,'/me',signal,{reconnect:true}):api('/me','GET',undefined,true,{}, {signal,timeoutMs:15000});
 }
+function retryOnReconnect(button,error){
+  if(!connectionLost(error))return;
+  button.dataset.reconnect='true';
+}
+window.addEventListener('online',()=>{
+  for(const button of root.querySelectorAll('button[data-reconnect]')){
+    if(button.isConnected&&!button.disabled)button.click();
+  }
+});
 function loadWorkspace() {
   const account=state.me.id;
   if(workspaceLoad?.account===account&&!workspaceLoad.controller.signal.aborted)return workspaceLoad.promise;
@@ -355,8 +372,10 @@ function loadWorkspace() {
 }
 async function readWorkspace(controller) {
   const signal=controller.signal;
+  const account=state.me.id;
+  clearCollections();
   setSeasonalAccount(state.me?.id);
-  const load=path=>readStorage(api,path,signal);
+  const load=path=>readStorage(api,path,signal,{reconnect:true});
   try {
     if(state.me.account_deletion)return accountWaiting();
     void pushClient.syncLanguage().catch(()=>{});
@@ -365,18 +384,26 @@ async function readWorkspace(controller) {
     if(!root.querySelector('.auth-layout'))setAppearance(state.me.settings.appearance);
     if(!root.querySelector('.workspace'))mountWorkspaceLoading(root);
     const modules = await load("/modules");
+    signal.throwIfAborted();
     state.moduleCatalog = modules.catalog;
     state.me.settings.modules = modules.enabled;
-    const [notes,tasks]=await Promise.all([
-      moduleEnabled(state,"notes")?load("/notes"):[],
-      moduleEnabled(state,"tasks")?load("/tasks"):[],
-    ]);
-    const social=await load("/social");
+    const initial=!root.querySelector('.workspace');
+    if(initial){state.notes=[];state.tasks=[];state.spaces=[];}
+    const keys=['notes','tasks'].filter(key=>moduleEnabled(state,key));
+    for(const key of ['notes','tasks'])if(!keys.includes(key))state[key]=[];
+    // Chat can replace the social snapshot with fresher room data while we wait.
+    const previousSpaces=state.spaces;
+    const batch=workspaceData(key=>load('/'+key),(key,value)=>{
+      if(state.me?.id!==account)return;
+      if(key==='social'){
+        if(state.spaces===previousSpaces)state.spaces=value.spaces;
+        rememberPeople(value.spaces.flatMap(space=>space.members||[]));
+      }else state[key]=value;
+    },signal);
+    collections={controller,batch};
+    await batch.prime([...keys,'social'],initial?900:0);
+    if(!initial)await batch.wait([...keys,'social']);
     signal.throwIfAborted();
-    state.notes=notes;
-    state.tasks=tasks;
-    state.spaces=social.spaces;
-    rememberPeople(state.spaces.flatMap(space=>space.members||[]));
     if(restoredWorkspaceFor!==state.me.id){
       if(location.pathname==='/'&&!pendingPushSpace)state.view=workspaceView(state.me.id,mobileApp());
       restoredWorkspaceFor=state.me.id;
@@ -392,28 +419,56 @@ async function readWorkspace(controller) {
       if(state.me.role==='owner'){state.view='admin';state.adminSecurityRequested=true;}
       pendingSecurity=false;
     }
-    if(state.view==='home'){
-      try{
-        state.me.dashboardReady=await api('/dashboard/layout','GET',undefined,true,{}, {signal,timeoutMs:15000});
-        state.me.settings.dashboard=state.me.dashboardReady;
-      }catch(error){if([401,403,423].includes(error.status))throw error;}
-    }
+    // The dashboard mounts its saved layout and refreshes it independently.
     signal.throwIfAborted();
     await renderWorkspace({chatList:!openRequestedChat});
   } catch (e) {
     if(signal.aborted)return;
     controller.abort();
+    if(collections?.controller===controller)collections=null;
     if(root.querySelector('.workspace')){toast(e.message);return;}
     root.querySelector('#auth-form')?.dispatchEvent(new Event('drg-auth-close'));
     root.innerHTML=`<main class="enroll workspace-error"><section class="auth-card" aria-labelledby="workspace-error-title"><h2 id="workspace-error-title" tabindex="-1">${tHtml("app:couldNotLoadWorkspace")}</h2><p class="workspace-error-message" role="status">${esc(e.message)}</p><div class="workspace-error-actions"><button class="primary" data-workspace-retry>${tHtml("app:tryLoadingAgain")}</button>${moduleEnabled(state,'chat')?`<button class="secondary" data-workspace-chat>${tHtml("app:openMessages")}</button>`:''}<a class="text-link" href="/">${tHtml("app:goToHome")}</a></div></section></main>`;
     $('#workspace-error-title').focus();
     $('[data-workspace-retry]').onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{await loadWorkspace();}finally{if(button.isConnected)button.disabled=false;}};
+    retryOnReconnect($('[data-workspace-retry]'),e);
     $('[data-workspace-chat]')?.addEventListener('click',()=>{state.view='chat';renderWorkspace();});
   }
 }
 function renderWorkspace(options={}) {
   if(!root.querySelector('.workspace'))return transitionEntry(()=>{setAppearance(state.me.settings.appearance);renderWorkspaceNow(options);});
   return renderWorkspaceNow(options);
+}
+function withCollections(keys,mount){
+  const batch=collections?.batch,host=$('#view-content');
+  const load=(retry=false)=>{
+    const work=batch?.wait(keys,retry);
+    if(!work)return mount();
+    host.innerHTML=`<section class="panel workspace-pending" role="status"><p>${tHtml('app:loadingWorkspace')}</p><button class="secondary" data-pending-home>${tHtml('app:goToHome')}</button></section>`;
+    $('[data-pending-home]',host).onclick=()=>navigateWorkspace('home');
+    work.then(()=>{
+      if(host.isConnected&&batch===collections?.batch)mount();
+    },error=>{
+      if(!host.isConnected||batch!==collections?.batch)return;
+      const panel=$('.workspace-pending',host);
+      $('p',panel).textContent=error.message;
+      const retryButton=document.createElement('button');
+      retryOnReconnect(retryButton,error);
+      retryButton.className='primary';retryButton.textContent=tText('app:tryLoadingAgain');
+      retryButton.onclick=()=>load(true);panel.append(retryButton);
+    });
+  };
+  load(true);
+}
+async function prepareNotes(){
+  const current=collections, request=navigationRequest;
+  try{
+    await current?.batch.wait(['notes','social'],true);
+    return current===collections&&request===navigationRequest&&Boolean(state.me);
+  }catch(error){
+    if(current===collections&&error.name!=='AbortError')toast(error.message);
+    return false;
+  }
 }
 function renderWorkspaceNow({remember=true,chatList=true}={}) {
   root.querySelector('#auth-form')?.dispatchEvent(new Event('drg-auth-close'));
@@ -457,7 +512,7 @@ function renderWorkspaceNow({remember=true,chatList=true}={}) {
     if (await flushWorkspace()) logout();
   };
   $("#new-note")?.addEventListener("click", async () => {
-    if (await flushWorkspace()) {
+    if (await prepareNotes() && await flushWorkspace()) {
       state.view = "notes";
       state.notesSpace = "private";
       state.selected = null;
@@ -471,11 +526,11 @@ function renderWorkspaceNow({remember=true,chatList=true}={}) {
   });
   if (state.view === "files") mountFiles($("#view-content"),context());
   if (state.view === "home") dashboard();
-  if (state.view === "notes") notesView();
-  if (state.view === "tasks") tasksView();
+  if (state.view === "notes") withCollections(['notes','social'],notesView);
+  if (state.view === "tasks") withCollections(['tasks'],tasksView);
   if (state.view === "tracker") mountTracker($("#view-content"),context());
   if (state.view === "settings") settingsView();
-  if (state.view === "social") mountSocial($("#view-content"),context());
+  if (state.view === "social") withCollections(['social','notes'],()=>mountSocial($("#view-content"),context()));
   if (state.view === "chat") mountChat($("#view-content"),context(),{listOnly:chatList});
   if (state.view === "family_photos") mountFamilyPhotos($("#view-content"),context()).catch(e=>toast(e.message));
   if (state.view === "expenses") mountExpenses($("#view-content"),context()).catch(e=>toast(e.message));
@@ -498,7 +553,7 @@ async function navigateWorkspace(view,{chatList=true}={}) {
   const request=++navigationRequest;
   if(workspaceUpdate){try{await workspaceUpdate;}catch{return;}}
   if(!(await flushWorkspace())||request!==navigationRequest||state.me?.id!==account.id)return;
-  workspaceLoad?.controller.abort();
+  if(workspaceLoad?.controller!==collections?.controller)workspaceLoad?.controller.abort();
 
   const current=root.querySelector('.workspace')?.dataset.currentView;
   const update=()=>{
@@ -525,6 +580,7 @@ function context() {
   return {
     state,
     api,
+    collections:collections?.batch,
     push:pushClient,
     toast,
     modal,
@@ -535,6 +591,7 @@ function context() {
     renderWorkspace,
     loadWorkspace,
     restored: (login) => {
+      clearCollections();
       setSeasonalAccount(null);
       disposeAdmin?.();disposeAdmin=null;
       inboxController.destroy();
@@ -549,6 +606,7 @@ function context() {
     navigate: navigateWorkspace,
     openPage: async (id) => {
       if (!moduleEnabled(state, "notes")) return;
+      if(!(await prepareNotes()))return;
       if(!(await flushWorkspace()))return;
       state.view = "notes";
       state.selected = id;
@@ -814,13 +872,14 @@ async function start() {
       }
       return loadWorkspace();
     }
-    const s = await api("/status");
+    const s = await readStorage(api,"/status",undefined,{reconnect:true});
     registrationOpen=s.registration_open;
     authScreen(s.configured ? "login" : "setup");
   } catch (e) {
     root.innerHTML =
       `<main class="enroll"><div class="auth-card"><h2>${tHtml("app:failedToConnect")}</h2><p>${esc(e.message)}</p><button id="retry" class="primary">${tHtml("app:retry")}</button></div></main>`;
     $("#retry").onclick = event=>{event.currentTarget.disabled=true;return start();};
+    if(location.pathname==='/'||location.pathname.startsWith('/page/'))retryOnReconnect($("#retry"),e);
   }
 }
 async function expenseSharedScreen(){

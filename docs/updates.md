@@ -1,18 +1,14 @@
 # Updating DrG Space
 
-## 5.8.0-rc.3
+## 5.8.0
 
 Keep the existing `.env`, Compose project name, file order, keys and volumes. No database changes are required. To add the optional management script, run `python3 scripts/init-env.py --setup-only` from the checkout. Before using it, set the original project and Compose files as described in [the installation guide](../INSTALL.md). Leave any existing script in place. If you change the host port, update any fixed browser URL and proxy upstream to match.
 
 The optional Caddy and Cloudflare networks now allocate dynamic addresses from the upper half of their existing subnet. Their gateway and fixed proxy addresses stay the same. For an existing installation using either overlay, allow a short maintenance window. Check any custom static addresses and firewall rules first. If Compose needs to recreate a managed network, use the same project and full file list for `docker compose down` and `docker compose up -d --build --wait`. Never add `-v`. Keep external networks and volumes intact.
 
-## 5.8.0-rc.2
+Both servers need a build with chat attachment support. If your installation uses a custom reverse proxy, allow a request body of at least 51 MiB only on the federated chat attachment upload endpoint. The bundled Caddyfile includes this limit.
 
-The 5.7.0 schema and data directory are compatible. Rebuild with the existing Compose settings. Both servers need a build with chat attachment support. If your installation uses a custom reverse proxy, allow a request body of at least 51 MiB only on the federated chat attachment upload endpoint. The bundled Caddyfile includes this limit.
-
-## 5.7.3-rc.1
-
-Rebuild Space with the existing Compose files, environment and volumes. The 5.7.0 schema is compatible. Both installations need this version to share a reminder list. Earlier accepted reminders remain in their recipient's personal list. The legacy single-reminder offer endpoints are retired.
+Both installations need this version to share a reminder list. Earlier accepted reminders remain in their recipient's personal list. The legacy single-reminder offer endpoints are retired.
 
 ## 5.7.2
 
