@@ -1,3 +1,4 @@
+import {connectionLost,readStorage} from '../../core/storage-read.js';
 import {tText,tHtml} from "../../core/i18n.js";
 import {sidebarIcon} from '../../core/sidebar-icons.js';
 import {sectionHeader} from '../../core/section-header.js';
@@ -28,6 +29,8 @@ export function mountDashboard(host,ctx,{initialLayout}={}){
       return reminderRequest.catch(()=>{}).then(()=>loadReminders());
     }
     if(disposed)return Promise.resolve(ctx.state.tasks);
+    const loading=ctx.collections?.wait(['tasks']);
+    if(loading)return loading.then(()=>ctx.state.tasks);
     reminderRequest=ctx.api('/tasks').then(tasks=>{
       if(disposed)return tasks;
       const previous=ctx.state.tasks;
@@ -144,33 +147,57 @@ export function mountDashboard(host,ctx,{initialLayout}={}){
       section.dataset.widget=instance.module_id;section.dataset.widgetId=instance.id;section.setAttribute('aria-label',title);
       section.innerHTML=`<header class="widget-toolbar"><button class="icon-btn widget-grip" data-move-widget hidden aria-label="${tHtml("dashboard:moveWidget", {value0:(esc(title))})}" title="${tHtml("dashboard:dragOrUseTheArrows")}">⋮⋮</button><h2>${esc(title)}</h2><button class="icon-btn" data-configure hidden aria-label="${tHtml("dashboard:configureWidget", {value0:(esc(title))})}">⚙</button><button class="icon-btn widget-remove" data-remove-widget hidden aria-label="${tHtml("dashboard:deleteWidget", {value0:(esc(title))})}">×</button></header><div class="widget-content-frame"><div data-widget-body inert aria-hidden="true"></div><div class="widget-content-placeholder" role="status"><span class="sr-only">${tHtml("dashboard:loadingWidgets")}</span><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></div></div>`;
       grid.append(section);
-      const configure=async()=>{if(!(await flush()))return;configureWidget(instance,ctx,async(next)=>{
+      const configure=async()=>{if(!(await flush()))return;
+        if(instance.module_id==='chat'){
+          try{await ctx.collections?.wait(['social'],true);}catch(error){ctx.toast(error.message);return;}
+          if(disposed||!section.isConnected)return;
+        }
+        configureWidget(instance,ctx,async(next)=>{
         const draft=structuredClone(layout),index=draft.instances.findIndex(item=>item.id===next.id);
         if(index<0)throw new Error(tText("dashboard:widgetAlreadyDeletedReopenTheSettings"));
         draft.instances[index]=next;layout=await ctx.api('/dashboard/layout','PUT',draft);ctx.state.me.settings.dashboard=layout;renderWidgets();
       });};
       $('[data-configure]',section).onclick=configure;
       $('[data-remove-widget]',section).onclick=()=>removeWidget(instance);
-      const firstRequests=[];let mounting=true;
-      const widgetAPI=(...args)=>{const result=ctx.api(...args);if(mounting)firstRequests.push(result);return result;};
-      const widgetReminders=(...args)=>{const result=loadReminders(...args);if(mounting)firstRequests.push(result);return result;};
-      try{
-        const result=spec.mount($('[data-widget-body]',section),{...ctx,api:widgetAPI,instance,configure,refresh:renderWidgets,loadReminders:widgetReminders,onRemindersChanged});
-        if(result?.then)firstRequests.push(result);
-        const keep=(resource)=>{const fn=typeof resource==='function'?resource:resource?.dispose?.bind(resource);if(fn){if(disposed||!section.isConnected)fn();else cleanups.set(instance.id,fn);}};
-        if(result?.then)result.then(keep).catch(error=>{if(section.isConnected)$('[data-widget-body]',section).textContent=error.message;});else keep(result);
-      }catch(error){$('[data-widget-body]',section).textContent=error.message;}
-      mounting=false;
-      Promise.allSettled([...firstRequests,entryTransitionFinished()]).then(()=>{
+      const mount=(retry=false)=>{
         if(disposed||!section.isConnected)return;
-        requestAnimationFrame(()=>{
+        const required={notes:['notes'],tasks:['tasks'],calendar:['tasks']};
+        const loading=ctx.collections?.wait(required[instance.module_id]||[],retry);
+        if(loading){
+          const placeholder=$('.widget-content-placeholder',section);
+          if(retry)placeholder.textContent=tText('dashboard:loadingWidgets');
+          loading.then(()=>mount(),error=>{
+            if(disposed||!section.isConnected)return;
+            const button=document.createElement('button');
+            button.className='secondary';button.textContent=tText('app:tryLoadingAgain');
+            if(connectionLost(error))button.dataset.reconnect='true';
+            button.title=error.message;button.onclick=()=>mount(true);
+            placeholder.replaceChildren(button);
+          });
+          return;
+        }
+        const firstRequests=[];let mounting=true;
+        const widgetAPI=(...args)=>{const result=ctx.api(...args);if(mounting)firstRequests.push(result);return result;};
+        const widgetReminders=(...args)=>{const result=loadReminders(...args);if(mounting)firstRequests.push(result);return result;};
+        try{
+          const result=spec.mount($('[data-widget-body]',section),{...ctx,api:widgetAPI,instance,configure,refresh:renderWidgets,loadReminders:widgetReminders,onRemindersChanged});
+          if(result?.then)firstRequests.push(result);
+          const keep=(resource)=>{const fn=typeof resource==='function'?resource:resource?.dispose?.bind(resource);if(fn){if(disposed||!section.isConnected)fn();else cleanups.set(instance.id,fn);}};
+          if(result?.then)result.then(keep).catch(error=>{if(section.isConnected)$('[data-widget-body]',section).textContent=error.message;});else keep(result);
+        }catch(error){$('[data-widget-body]',section).textContent=error.message;}
+        mounting=false;
+        Promise.allSettled([...firstRequests,entryTransitionFinished()]).then(()=>{
           if(disposed||!section.isConnected)return;
-          const body=$('[data-widget-body]',section);body.inert=false;body.removeAttribute('aria-hidden');
-          section.classList.add('widget-ready');
-          section.addEventListener('transitionend',event=>{if(event.target===body)$('.widget-content-placeholder',section)?.remove();});
-          if(matchMedia('(prefers-reduced-motion: reduce)').matches)$('.widget-content-placeholder',section)?.remove();
+          requestAnimationFrame(()=>{
+            if(disposed||!section.isConnected)return;
+            const body=$('[data-widget-body]',section);body.inert=false;body.removeAttribute('aria-hidden');
+            section.classList.add('widget-ready');
+            section.addEventListener('transitionend',event=>{if(event.target===body)$('.widget-content-placeholder',section)?.remove();});
+            if(matchMedia('(prefers-reduced-motion: reduce)').matches)$('.widget-content-placeholder',section)?.remove();
+          });
         });
-      });
+      };
+      mount();
     }
     if(!grid.childElementCount)grid.innerHTML=`<div class="empty"><h3>${tHtml("dashboard:theMainScreenIsCurrentlyEmpty")}</h3><p>${tHtml("dashboard:addWidgetsByTappingCustomizeMainScreen")}</p></div>`;
     sorter.refresh();
@@ -191,8 +218,9 @@ export function mountDashboard(host,ctx,{initialLayout}={}){
   if(seed&&Array.isArray(seed.instances)&&Number.isInteger(seed.version)){
     layout=seed;renderWidgets();$('#dashboard-lock',host).disabled=false;
   }
-  if(!initialLayout)ctx.api('/dashboard/layout').then(data=>{if(!disposed&&host.isConnected){
+  if(!initialLayout)readStorage(ctx.api,'/dashboard/layout',undefined,{reconnect:true}).then(data=>{
+    if(disposed||!host.isConnected||dirty||pending||unlocked||sequence||layout&&layout!==seed)return;
     const changed=JSON.stringify(layout)!==JSON.stringify(data);
     layout=data;ctx.state.me.settings.dashboard=data;if(changed)renderWidgets();$('#dashboard-lock',host).disabled=false;
-  }}).catch(error=>{if(!disposed&&host.isConnected){if(!layout)gridHost.textContent=error.message;else status(error.message);}});
+  }).catch(error=>{if(!disposed&&host.isConnected){if(!layout)gridHost.textContent=error.message;else status(error.message);}});
 }

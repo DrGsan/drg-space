@@ -35,13 +35,21 @@ try{
   await page.locator('[data-workspace-retry]').click();await expect(page.locator('[data-workspace-retry]')).toBeEnabled();await expect(page.getByRole('heading',{name:lang==='en'?'Could not load workspace':'Не удалось загрузить пространство',exact:true})).toBeVisible();
   failure=false;await page.locator('[data-workspace-retry]').click();await expect(page.locator('.workspace')).toBeVisible();await page.close();
  }
- // The same layout must handle an actual API deadline, not just an HTTP 503.
+ // A slow collection must not block Home. The automatic retry must reuse
+ // the current page and never send a second request for the other lists.
  if(!baseline){
-  await api('/language','PUT',{language:'ru'});const page=await context.newPage();let release;
+  await api('/language','PUT',{language:'ru'});const page=await context.newPage();let release,attempts=0;
   await page.addInitScript(()=>localStorage.setItem('drg-language','ru'));
-  await page.route('**/api/notes',route=>new Promise(resolve=>{release=()=>{route.abort().catch(()=>{}).finally(resolve);};}));
-  await page.goto('/');await expect(page.getByRole('heading',{name:'Не удалось загрузить пространство',exact:true})).toBeVisible({timeout:20000});
-  await expect(page.locator('.workspace-error-message')).toContainText('не ответил вовремя');release();await page.close();
+  await page.route('**/api/notes',route=>++attempts>1?route.continue():new Promise(resolve=>{release=()=>{route.abort().catch(()=>{}).finally(resolve);};}));
+  await page.goto('/');await expect(page.locator('.workspace')).toBeVisible({timeout:4500});
+  await expect(page.locator('.dashboard-heading')).toBeVisible();
+  await page.locator('[data-view=notes]').click();
+  await expect(page.locator('.workspace-pending')).toBeVisible();
+  await expect.poll(()=>attempts,{timeout:20000}).toBe(2);
+  await expect(page.locator('.workspace-pending')).toHaveCount(0);
+  await expect(page.locator('.workspace-error')).toHaveCount(0);
+  await expect(page.locator('.workspace')).toHaveAttribute('data-current-view','notes');
+  release();await page.close();
   const chat=await context.newPage();await chat.route('**/api/notes',route=>route.fulfill({status:503,json:{detail:'Unavailable'}}));await chat.goto('/');
   await expect(chat.locator('[data-workspace-chat]')).toBeVisible();await chat.locator('[data-workspace-chat]').click();await expect(chat.locator('.workspace')).toHaveAttribute('data-current-view','chat');await chat.close();
  }

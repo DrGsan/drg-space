@@ -15,7 +15,16 @@ function totp(secret){
 }
 
 async function scenario(page,browser){
+  // Guest rooms require a configured SFU. The isolated test has no external media services.
+  await page.route('**/api/calls/config',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),guest_available:true}});
+  });
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  let chatActive;
+  page.on('websocket',socket=>socket.on('framereceived',event=>{
+    const data=JSON.parse(event.payload);if(data.type==='activity')chatActive=data.chat_active;
+  }));
   await page.emulateMedia({colorScheme:process.env.DRG_COLOR_SCHEME||'light'});
   await page.setViewportSize({width:390,height:844});
   await page.context().addInitScript(()=>{Object.defineProperty(navigator,'standalone',{configurable:true,value:true});document.addEventListener('DOMContentLoaded',()=>{if(innerWidth<=760){document.documentElement.style.setProperty('--app-safe-top','59px');document.documentElement.style.setProperty('--app-safe-bottom','34px');}},{once:true});});
@@ -27,7 +36,7 @@ async function scenario(page,browser){
     body.catalog.push({id:'family_photos',kind:'module',default_enabled:false,title:'Семейные фото'});body.enabled.family_photos=true;
     await route.fulfill({response,json:body});
   });
-  await page.route('**/api/family-photos/**',route=>route.fulfill({json:route.request().url().endsWith('/groups')?
+  await page.route('**/api/family-photos/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/groups')?
     {status:{can_send:false,worker_online:false},items:telegramReady?[{id:'tab-entry-tg',title:'Архив Telegram',kind:'export',history_complete:true,media_pending:0}]:[]}:{items:[],more:false}}));
   const password='Mobile-interface-password-123',context=page.context();
   async function post(ctx,path,data,csrf=''){
@@ -55,7 +64,7 @@ async function scenario(page,browser){
     await post(peer,'/chat/'+sid+'/messages',{body:'Привет! Как насчёт встретиться в выходные?',client_id:'mobile-hello'},peerCsrf);
     await post(context,'/logout',{},csrf);
     await page.goto('/');
-    await expect(page.locator('#auth-form')).toBeVisible();
+    await expect(page.locator('#auth-form')).toBeVisible({timeout:15000});
     await expect(page.locator('[name=login]')).not.toBeFocused();
     await expect(page.locator('.auth-intro h1')).toHaveText('Войти в свой мир.');
     await page.screenshot({path:'artifacts/mobile-app-login.png',animations:'disabled'});
@@ -143,7 +152,9 @@ async function scenario(page,browser){
     await page.locator('[data-tasks-main-menu]').click();await expect(page.locator('.tasks-sidebar')).toBeHidden();
     await tabs.locator('[data-mobile-view=settings]').click();
     await expect(page.locator('.mobile-account')).toBeVisible();
-    await expect(page.locator('.mobile-setting-row')).toHaveCount(7);
+    const preferenceKeys=['profile','notifications','modules','language','appearance','security','data','about'];
+    const verifySettings=async selector=>expect.poll(()=>page.locator(selector).evaluateAll(rows=>rows.map(row=>row.dataset.preferenceKey))).toEqual(preferenceKeys);
+    await verifySettings('.mobile-setting-row');
     await bar('.topbar');
     await footerIsland();await page.locator('.content').evaluate(el=>el.scrollTop=200);await footerIsland();
     await page.screenshot({path:'artifacts/mobile-app-settings.png',animations:'disabled'});await noOverflow();
@@ -163,7 +174,8 @@ async function scenario(page,browser){
         await page.locator('#files-main-menu').click();await expect(page.locator('.mobile-screen-title')).toHaveText('Настройки');continue;
       }
       await bar('.topbar');await expect(page.locator('.topbar #open-inbox')).toBeVisible();
-      expect(await page.locator('.mobile-screen-title').evaluate(el=>getComputedStyle(el).fontSize)).toBe('17px');
+      await expect(page.locator('.workspace')).toHaveAttribute('data-current-view',view);
+      await expect(page.locator('.mobile-screen-title')).toHaveCSS('font-size','17px');
       await expect(page.locator('#view-content>.section-heading h1')).toBeHidden();await noOverflow();
       if(view==='expenses'){await page.locator('[data-start-night]').click();await expect(page.locator('[data-start-event]')).toBeVisible();await page.locator('.modal-close').click();}
       await page.locator('.mobile-secondary-back').click();await expect(page.locator('.mobile-screen-title')).toHaveText('Настройки');
@@ -204,6 +216,8 @@ async function scenario(page,browser){
     await expect(page.locator('[data-room="telegram:tab-entry-tg"]')).toBeVisible();
     // An explicit notification still opens its conversation after a list entry.
     await tabs.locator('[data-mobile-view=settings]').click();
+    await expect(page.locator('.workspace')).toHaveAttribute('data-current-view','settings');
+    await expect.poll(()=>chatActive).toBe(false);
     await post(peer,'/chat/'+sid+'/messages',{body:'Вход из уведомления',client_id:'mobile-tab-notification'},peerCsrf);
     const notified=()=>page.locator('.inbox-open').filter({hasText:'Вход из уведомления'});
     await page.locator('#open-inbox').click();await expect(notified()).toBeVisible();await notified().click();
@@ -243,9 +257,10 @@ async function scenario(page,browser){
     }
     await page.locator('#notes-main-menu').click();await expect(page.locator('#pages-sidebar')).toBeVisible();await noOverflow();
     await tabs.locator('[data-mobile-view=settings]').click();
+    await expect(page.locator('.mobile-account')).toBeVisible();
     await page.setViewportSize({width:1440,height:900});
-    await expect(page.locator('.mobile-more-sections')).toHaveCount(0);await expect(page.locator('.settings-grid .preference-row')).toHaveCount(7);
-    await page.setViewportSize({width:390,height:844});await expect(page.locator('.mobile-setting-row')).toHaveCount(7);
+    await expect(page.locator('.mobile-more-sections')).toHaveCount(0);await verifySettings('.settings-grid .preference-row');
+    await page.setViewportSize({width:390,height:844});await expect(page.locator('.mobile-setting-row')).toHaveCount(preferenceKeys.length);
     expect(errors).toEqual([]);
   }finally{await peer.close();}
 }

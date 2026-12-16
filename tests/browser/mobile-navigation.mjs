@@ -54,17 +54,28 @@ async function scenario(page,browser){
       body.catalog.push({id:'family_photos',kind:'module',default_enabled:false,title:'Семейные фото'});body.enabled.family_photos=true;
       await route.fulfill({response,json:body});
     });
-    await page.route('**/api/family-photos/**',route=>route.fulfill({json:route.request().url().endsWith('/groups')?
+    await page.route('**/api/family-photos/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/groups')?
       {status:{can_send:true,bot_messaging:true,worker_online:true},items:[{id:'navigation-tg',title:'Telegram QA',kind:'supergroup',can_send:true,history_complete:true,media_pending:0}]}:{items:[],more:false}}));
     await page.goto('/');
     const nav=page.locator('.sidebar nav');await expect(nav).toBeVisible();
     expect(await nav.evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
     await nav.evaluate(el=>el.scrollLeft=el.scrollWidth);
     const position=await nav.evaluate(el=>el.scrollLeft);expect(position).toBeGreaterThan(0);
-    await page.locator('[data-view=settings]').click();
+    // Playwright's click can scroll a button into the centre while waiting
+    // for the entry animation. Use a finger at its actual visible position.
+    const tapVisibleTab=async view=>{
+      const target=nav.locator('[data-view='+view+']');
+      await expect.poll(()=>target.evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+      })).toBe(true);
+      const {x,y,width,height}=await target.boundingBox();
+      await page.touchscreen.tap(x+width/2,y+height/2);
+    };
+    await tapVisibleTab('settings');
     await expect(page.locator('[data-view=settings]')).toHaveClass(/active/);
     await expect.poll(()=>nav.evaluate(el=>el.scrollLeft)).toBe(position);
-    await page.locator('[data-view=admin]').click();
+    await tapVisibleTab('admin');
     await expect(page.locator('[data-view=admin]')).toHaveClass(/active/);
     await expect.poll(()=>nav.evaluate(el=>el.scrollLeft)).toBe(position);
     await page.screenshot({path:'artifacts/mobile-menu-position.png'});
@@ -104,9 +115,9 @@ async function scenario(page,browser){
     // Clicking the earlier Messages item may scroll it into view. Preserve
     // that actual position as well, rather than forcing the last menu item.
     expect(await nav.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
-    await page.locator('[data-view=social]').scrollIntoViewIfNeeded();
+    await nav.locator('[data-view=social]').evaluate(el=>el.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'}));
     const returned=await nav.evaluate(el=>el.scrollLeft);
-    await page.locator('[data-view=social]').click();
+    await tapVisibleTab('social');
     await expect(page.locator('[data-view=social]')).toHaveClass(/active/);
     await expect.poll(()=>nav.evaluate(el=>el.scrollLeft)).toBe(returned);
     // Foreground Messages keeps unread room counts without duplicate bell or
@@ -135,6 +146,7 @@ async function scenario(page,browser){
     await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
     await expect.poll(()=>chatActive).toBe(true);
     await page.locator('[data-fp-back]').click();
+    await expect(page.locator('.chat-shell')).not.toHaveClass(/room-open/);
     await page.locator('#chat-main-menu').click();
     await expect.poll(()=>chatActive).toBe(false);
     await post(peer,'/chat/'+sid+'/messages',{body:'Other section',client_id:'badge-mobile-other'},peerCsrf);

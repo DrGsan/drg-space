@@ -41,3 +41,50 @@ test('phone and desktop remember independent sections, with Messages as phone de
   writeSession('drg-mobile-view:alice','invalid');assert.equal(workspaceView('alice',true),'chat');
   delete globalThis.sessionStorage;
 });
+
+test('slow workspace data is shared across views and cannot cross sessions',async()=>{
+  const {workspaceData}=await import('../web/core/workspace-data.js');
+  const controller=new AbortController(),applied=[];
+  let finish,reads=0;
+  const batch=workspaceData(key=>{
+    reads++;
+    return key==='notes'?new Promise(resolve=>{finish=resolve;}):['one'];
+  },(key,value)=>applied.push([key,value]),controller.signal);
+  await batch.prime(['notes','tasks'],1);
+  assert.equal(batch.wait(['tasks']),null);
+  const a=batch.wait(['notes']),b=batch.wait(['notes'],true);
+  controller.abort();
+  finish(['old note']);
+  await Promise.all([assert.rejects(a,{name:'AbortError'}),assert.rejects(b,{name:'AbortError'})]);
+  assert.equal(reads,2);
+  assert.deepEqual(applied,[['tasks',['one']]]);
+});
+
+test('only the failed collection retries, including when two widgets ask together',async()=>{
+  const {workspaceData}=await import('../web/core/workspace-data.js');
+  const calls=[],applied=[];
+  const batch=workspaceData(async key=>{
+    calls.push(key);
+    if(calls.length===1)throw Object.assign(new Error('offline'),{networkFailure:true});
+    return key;
+  },key=>applied.push(key),new AbortController().signal);
+  await batch.prime(['tasks','notes']);
+  await assert.rejects(batch.wait(['tasks']),/offline/);
+  await Promise.all([batch.wait(['tasks'],true),batch.wait(['tasks'],true)]);
+  assert.deepEqual(calls,['tasks','notes','tasks']);
+  assert.deepEqual(applied,['notes','tasks']);
+  assert.equal(batch.wait(['tasks','notes']),null);
+});
+
+test('bootstrap retries a network failure once but never retries a refused request',async()=>{
+  const {readStorage}=await import('../web/core/storage-read.js');
+  const calls=[];
+  await assert.rejects(readStorage(async(path,method,body,auth,headers,options)=>{
+    calls.push([path,method,options.timeoutMs]);
+    throw Object.assign(new Error('offline'),{networkFailure:true});
+  },'/me',undefined,{reconnect:true}),/offline/);
+  assert.deepEqual(calls,[['/me','GET',15000],['/me','GET',30000]]);
+  let requests=0;
+  await assert.rejects(readStorage(async()=>{requests++;throw Object.assign(new Error('refused'),{status:403});},'/modules',undefined,{reconnect:true}),/refused/);
+  assert.equal(requests,1);
+});
