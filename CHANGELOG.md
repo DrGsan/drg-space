@@ -2,6 +2,12 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.8.2] — 2026-12-24 — Upload limits and runtime updates
+
+- The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.
+- Update the runtime and database driver while retaining the existing storage formats.
+- Update the content sanitizer and the tools used to build the web interface.
+
 ## [5.8.1] — 2026-12-24 — Settings and interface maintenance
 
 - Use the same settings reader for invitations, scheduled account removal, federated discovery and shared reminder notifications.

@@ -72,7 +72,11 @@ For **PostgreSQL and Caddy together**, use the same domain settings and replace 
 COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.production.yaml
 ```
 
+The bundled proxy uses `MAX_FILE_SIZE_MB` (default 10240 MiB) for Drive uploads, shared folder uploads and file replacements. Full backup restores use `ARCHIVE_MAX_GB` (default 50 GiB) plus the encrypted archive framing. The separate 512 MiB limit on database metadata does not cap the full backup. After changing either setting, run `docker compose up -d --wait` with the same Compose files to update both services.
+
 ### Public HTTPS with an existing reverse proxy
+
+If you run the supplied `Caddyfile` without the Compose overlay, pass the same `MAX_FILE_SIZE_MB` to Caddy and Space. For a custom `ARCHIVE_MAX_GB` value of `N` GiB, set `CADDY_RESTORE_MAX_BYTES` on Caddy to `N * 1073741824 + (N * 1024 + 2) * 64 + 128` bytes. The default is 53690368256 bytes for 50 GiB. Reload Caddy after changing its environment.
 
 Set `PUBLIC_URL=https://notes.example.com` to the address visitors use. Keep your database choice and omit `compose.production.yaml`. A proxy running on the host can forward to `http://127.0.0.1:8000` or the selected host port. A proxy on a shared Docker network can use `http://app:8000`. Loopback inside a separate proxy container points to that container.
 

@@ -1871,15 +1871,15 @@
   },
   {
     "name": "dompurify",
-    "version": "3.4.17",
+    "version": "3.5.2",
     "license": "(MPL-2.0 OR Apache-2.0)",
     "repository": {
       "type": "git",
       "url": "git://github.com/cure53/DOMPurify.git"
     },
     "notice_files": [
-      "dompurify_3.4.17--LICENSE",
-      "dompurify_3.4.17--LICENSE-MPL"
+      "dompurify_3.5.2--LICENSE",
+      "dompurify_3.5.2--LICENSE-MPL"
     ]
   },
   {
