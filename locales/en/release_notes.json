@@ -1,8 +1,8 @@
 {
-  "release5_8_2_rc_1Title": "Upload limits and runtime updates",
-  "release5_8_2_rc_1Change1": "The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.",
-  "release5_8_2_rc_1Change2": "Update the runtime and database driver while retaining the existing storage formats.",
-  "release5_8_2_rc_1Change3": "Update the content sanitizer and the tools used to build the web interface.",
+  "release5_8_2Title": "Upload limits and runtime updates",
+  "release5_8_2Change1": "The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.",
+  "release5_8_2Change2": "Update the runtime and database driver while retaining the existing storage formats.",
+  "release5_8_2Change3": "Update the content sanitizer and the tools used to build the web interface.",
   "release5_8_1Title": "Settings and interface maintenance",
   "release5_8_1Change1": "Use the same settings reader for invitations, scheduled account removal, federated discovery and shared reminder notifications.",
   "release5_8_1Change2": "Remove unused styles from family media, chats and the project tracker.",

@@ -2,7 +2,7 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
-## [5.8.2-rc.1] — 2026-12-24 — Upload limits and runtime updates
+## [5.8.2] — 2026-12-24 — Upload limits and runtime updates
 
 - The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.
 - Update the runtime and database driver while retaining the existing storage formats.
