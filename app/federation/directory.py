@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.account_lifecycle import pending
+from app.app_settings import read_json as read
 from app.http import Request
 from flask import request
 
@@ -54,11 +55,6 @@ def person(db, login, site):
         return None
     return {'actor_id':row['id'], 'login':actual, 'name':settings.get('profile',{}).get('display_name') or actual,
             'address':'@'+actual+'@'+urlsplit(site).netloc}
-
-
-def read(db, key):
-    row = db.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
-    return json.loads(row[0]) if row else None
 
 
 def write(db, key, value):

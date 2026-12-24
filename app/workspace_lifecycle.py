@@ -5,16 +5,12 @@ import json
 import secrets
 
 from app import workspace_management as management
+from app.app_settings import read_json as read
 
 DELETE_PREFIX = 'space-deletion:'
 AUDIT_PREFIX = 'space-audit:'
 INVITE_PREFIX = 'space-invite:'
 PERIODS = {'organization': 30 * 86400, 'project': 7 * 86400, 'family': 86400, 'group': 86400}
-
-
-def read(c, key):
-    row = c.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
-    return json.loads(row[0]) if row else None
 
 
 def deletions(c):

@@ -467,28 +467,6 @@ html.chat-viewport .chat-shell {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-shell .chat-sidebar-footer .chat-account {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  text-align: left;
-}
-.chat-shell .chat-account > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-}
 .chat-shell .chat-main {
   position: relative;
   display: flex;
@@ -770,8 +748,6 @@ html.chat-viewport .chat-shell {
 .chat-shell .chat-message-footer .is-read {
   color: var(--blue);
 }
-.chat-shell .chat-message.is-search-result,
-.chat-shell .chat-message.is-search-match,
 .chat-shell .chat-message.is-highlighted {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
@@ -876,14 +852,6 @@ html.chat-viewport .chat-shell {
   max-width: 100%;
   max-height: 320px;
   object-fit: contain;
-}
-.chat-shell .chat-image-button {
-  display: block;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
 }
 .chat-shell .chat-attachment a {
   display: flex;

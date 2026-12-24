@@ -2,6 +2,7 @@
 import json
 import time
 
+from app.app_settings import read_json as pending_record
 from app.modules.preferences import module_enabled
 from app.modules.tasks import ListPayload
 from app.task_invitations import LIFETIME
@@ -16,11 +17,6 @@ KIND = 'federated_task_invitation'
 
 def inbox_key(uid, peer_id, actor_id, invitation_id):
     return INBOX+':'.join((uid,peer_id,actor_id,invitation_id))
-
-
-def pending_record(db, name):
-    row = db.execute('SELECT value FROM app_settings WHERE key=?',(name,)).fetchone()
-    return json.loads(row[0]) if row else None
 
 
 def enqueue(db, grant, stamp, *, list_name=None):

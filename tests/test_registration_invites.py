@@ -264,6 +264,9 @@ def test_rc1_encrypted_backup_cleans_history_before_returning_restored_data(monk
         assert invites.read(db,invites.PENDING+uid)['creator']==old_used['creator']
     fresh=client();result=fresh.post('/api/login',json={'login':'new_member','password':'Friend-password-123'});fresh.headers['x-csrf-token']=result.json()['csrf']
     assert skip(fresh)['invitation_friendship']['status']=='created'
+    register(active, 'restored_member')
+    for link in (active, used, revoked):
+        assert client().get('/api/invites/'+link['url'].split('/')[-1]).status_code == 404
 
 
 def test_revoke_racing_registration_removes_link_and_cancels_pending_consent():

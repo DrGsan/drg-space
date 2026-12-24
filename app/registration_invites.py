@@ -6,6 +6,7 @@ metadata lives in encrypted app_settings; old hash-only links keep working.
 import hashlib
 import json
 import re
+from app.app_settings import read_json as read
 from app.i18n import message, text
 
 PREFIX = 'registration-invite:'
@@ -15,11 +16,6 @@ SECONDS = 7 * 86400
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def read(c, key):
-    row = c.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()
-    return json.loads(row[0]) if row else None
 
 
 def write(c, key, value):

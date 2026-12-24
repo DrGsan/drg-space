@@ -76,7 +76,7 @@ try{
  }else{
  for(const width of [1440,390,320]){
   await page.setViewportSize({width,height:width<500?844:960});await page.goto('/');await page.locator('.workspace').waitFor();
-  if(width<500){await page.locator('[data-mobile-view=settings]').click();await page.locator('[data-mobile-open=family_photos]').click();}else await page.locator('[data-view=family_photos]').click();
+  if(width<500&&!ordinary){await page.locator('[data-mobile-view=settings]').click();await page.locator('[data-mobile-open=family_photos]').click();}else await page.locator('[data-view=family_photos]').click();
   await page.locator('.fp-tile img').first().waitFor();await page.locator('.fp-tile img').first().evaluate(async im=>{if(!im.complete)await new Promise(r=>im.onload=r);});
   await page.locator('.fp-tile img').evaluateAll(async images=>{await Promise.all(images.filter(im=>{const r=im.getBoundingClientRect();return r.top<innerHeight&&r.bottom>0;}).map(im=>im.complete?Promise.resolve():new Promise((resolve,reject)=>{im.addEventListener('load',resolve,{once:true});im.addEventListener('error',reject,{once:true});})));});
   await page.screenshot({path:out+'/'+width+'.png',animations:'disabled'});

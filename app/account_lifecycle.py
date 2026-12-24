@@ -2,7 +2,7 @@
 from app.i18n import message as localized_message
 import json
 from app.workspace_management import write
-from app.workspace_lifecycle import read
+from app.app_settings import read_json as read
 
 PREFIX='account-deletion:'
 PERIOD=86400

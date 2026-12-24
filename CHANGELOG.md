@@ -2,6 +2,12 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.8.1] — 2026-12-24 — Settings and interface maintenance
+
+- Use the same settings reader for invitations, scheduled account removal, federated discovery and shared reminder notifications.
+- Remove unused styles from family media, chats and the project tracker.
+- Extend checks for read-only Notion access after reconnecting and restoring a backup.
+
 ## [5.8.0] — 2026-12-16 — Slow connections, shared reminder lists and chat attachments
 
 - On slow connections, Home and Messages can open while notes and reminders are loading. Space retries interrupted startup reads automatically.

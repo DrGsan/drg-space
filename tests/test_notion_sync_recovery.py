@@ -1,5 +1,8 @@
 import copy
 import json
+import os
+import subprocess
+import sys
 import pytest
 from tests.test_security import reset
 from tests.test_notion_sync_service import ROOT,rt,initialized,imported,paragraph
@@ -36,6 +39,55 @@ def conflict(*, queued=True):
 
 def request(value,direction='pull',keep=True):
     return {key:value[key] for key in ('note_id','version','note_version','local_hash')}|{'review_hash':value['hash'],'direction':direction,'keep_copy':keep}
+
+
+@pytest.mark.parametrize('webhook',['','webhook-test'])
+def test_restored_legacy_conflict_stays_local_across_restart(webhook):
+    from tests.test_admin import backup,headers
+    from tests.test_notion_sync_connections import legacy_write_grant
+    c,s,provider,service,stamp,rid,mapping=conflict()
+    nid=mapping[ROOT]
+    with m.db() as db:
+        legacy_write_grant(db,s['user_id'],rid)
+        db.execute("UPDATE notion_roots SET mode='duplex' WHERE id=?",(rid,))
+        db.execute("UPDATE notion_pages SET writable=1 WHERE root_id=?",(rid,))
+        enqueue(db,rid,ROOT,'push',int(stamp[0]))
+    archive=backup(c)
+    with m.db() as db:
+        db.execute("UPDATE notes SET body='After backup' WHERE id=?",(nid,))
+    restored=c.post('/api/admin/backups/restore',content=archive,headers=headers())
+    assert restored.status_code==200,restored.text
+    # Import the app again against the restored test database, with a closed transport.
+    env=dict(os.environ,NOTION_SYNC_ENABLED='true',NOTION_OAUTH_CLIENT_ID='read-app',
+             NOTION_OAUTH_CLIENT_SECRET='fixture',NOTION_WEBHOOK_READ_SECRET=webhook,
+             NOTION_OAUTH_REDIRECT_URI='https://site.example/callback')
+    subprocess.run([sys.executable,'-c',"""
+from app.main import notion_sync_service as sync
+from app.notion_sync.events import receive
+import hashlib,hmac,httpx,json
+def unexpected(req):
+    raise AssertionError('unexpected provider call')
+sync.connections.transport=httpx.MockTransport(unexpected)
+assert sync.config.configured
+if sync.config.read_webhook_secret:
+    event=json.dumps({'id':'after-restore','workspace_id':'workspace','type':'page.content_updated',
+                      'entity':{'type':'page','id':'11111111-1111-4111-8111-111111111111'}}).encode()
+    receive(sync,'read',event,'sha256='+hmac.new(b'webhook-test',event,hashlib.sha256).hexdigest())
+assert not sync.work_once()
+"""],check=True,env=env,timeout=45)
+    with m.db() as db:
+        assert db.execute('SELECT status FROM notion_connections WHERE id=?',('read',)).fetchone()[0]=='paused'
+        root=db.execute('SELECT mode,status,version FROM notion_roots WHERE id=?',(rid,)).fetchone()
+        assert root[:2]==('pull','paused')
+        assert not db.execute('SELECT 1 FROM notion_jobs WHERE root_id=?',(rid,)).fetchone()
+    before=len(provider.requests)
+    with pytest.raises(NotionError,match='notionConnectionPaused'):
+        service.connections.client('legacy')
+    service.action(s['user_id'],rid,'disconnect',root['version'])
+    with m.db() as db:
+        note=db.execute('SELECT * FROM notes WHERE id=?',(nid,)).fetchone()
+        assert note['body']=='My local version' and json.loads(note['blocks'])[0]['props']['textColor']=='red'
+    assert len(provider.requests)==before
 
 
 @pytest.mark.parametrize('queued',[False,True])
