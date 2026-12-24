@@ -1,6 +1,6 @@
 # Updating DrG Space
 
-## 5.8.1-rc.1
+## 5.8.1
 
 Rebuild the app and its web assets together. Keep the existing volumes, encryption keys and settings. The database schema, backup format and Media API are unchanged from 5.8.0.
 
