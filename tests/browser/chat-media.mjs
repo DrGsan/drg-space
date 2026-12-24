@@ -41,7 +41,12 @@ async function scenario(page){
   await expect(page.locator('[data-message-id="'+ids[4]+'"] .chat-attachment')).toBeVisible();
   await expect(page.locator('.chat-media-album')).toHaveCount(4);
   for(const width of [390,1280]){
-    await page.setViewportSize({width,height:844});await page.waitForLoadState('networkidle');await page.reload();if(width>760)await page.locator('[data-view=chat]').click();await page.locator('[data-room="'+sid+'"]').click();await expect(page.locator('.chat-media-album')).toHaveCount(4);
+    // The mobile room is already open. Reloading it mid-fetch cancels the first WebKit poll.
+    if(width!==page.viewportSize().width){
+      await page.setViewportSize({width,height:844});await page.reload();
+      if(width>760)await page.locator('[data-view=chat]').click();
+      await page.locator('[data-room="'+sid+'"]').click();await expect(page.locator('.chat-media-album')).toHaveCount(4);
+    }
     for(const file of [portrait,video,legacy,original]){
       const tile=page.locator('[data-chat-media-id="'+file.id+'"]');await tile.scrollIntoViewIfNeeded();
       await expect.poll(()=>tile.locator('img,video').evaluate(el=>(el.naturalWidth||el.videoWidth)>0)).toBe(true);

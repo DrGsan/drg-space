@@ -35,10 +35,6 @@
 .admin-family-photos input[type=checkbox]{width:18px;height:18px;flex:0 0 18px;margin:0;accent-color:var(--blue)}
 .admin-family-photos .fp-group-picker{border:1px solid var(--line);border-radius:12px;padding:0 14px 4px;margin:0;min-width:0}
 .admin-family-photos .fp-group-picker legend{padding:0 6px;font-size:12px;font-weight:600;color:var(--muted)}
-.admin-family-photos .fp-group-option{display:flex;align-items:center;gap:10px;min-height:46px;margin:0;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
-.admin-family-photos .fp-group-option:last-child{border-bottom:0}
-.admin-family-photos .fp-group-option>span{min-width:0;overflow-wrap:anywhere}
-.admin-family-photos .fp-group-option:has(input:disabled){opacity:.55;cursor:default}
 .admin-family-photos .fp-access-permissions{width:100%;margin:0}.fp-access-permissions input[type=checkbox]{width:auto;margin:0}.fp-access-permissions td:not(:first-child),.fp-access-permissions th:not(:first-child){text-align:center}.fp-access-permissions input:disabled{opacity:.4}
 .admin-family-photos .fp-access-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}
 .admin-family-photos .fp-access-actions button{font-size:13px;min-height:36px;padding:8px 14px}

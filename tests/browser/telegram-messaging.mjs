@@ -28,7 +28,7 @@ try{
      if(path==='/chat/rooms')return {items:[{id:'direct',name:'Борис',kind:'friends',members:[me,peer],favorite:false,pinned:false,unread:0}]};
      if(path==='/chat/typing')return {rooms:{},server_time:now};
      if(path.startsWith('/chat/direct/messages'))return {items:[],more:false,reads:{},server_time:now,edit_cursor:0};
-     if(path==='/family-photos/groups')return {items:[{id:'-1001',title:'Семейная группа',kind:'supergroup',can_send:state.allowed,history_complete:true,unread:0}],status:{can_send:true,bot_messaging:true,bot_reactions:true,worker_online:true}};
+     if(path==='/family-photos/groups'||path==='/family-photos/groups?previews=1')return {items:[{id:'-1001',title:'Семейная группа',kind:'supergroup',can_send:state.allowed,history_complete:true,unread:0}],status:{can_send:true,bot_messaging:true,bot_reactions:true,worker_online:true}};
      if(path.endsWith('/read'))return {ok:true};
      if(path.includes('/site-uploads/')){
        if(method==='DELETE')return {ok:true};

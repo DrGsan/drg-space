@@ -1,4 +1,8 @@
 {
+  "release5_8_1_rc_1Title": "Maintenance preview",
+  "release5_8_1_rc_1Change1": "Use the same settings reader for invitations, scheduled account removal, federated discovery and shared reminder notifications.",
+  "release5_8_1_rc_1Change2": "Remove unused styles from family media, chats and the project tracker.",
+  "release5_8_1_rc_1Change3": "Extend checks for read-only Notion access after reconnecting and restoring a backup.",
   "release5_8_0Title": "Slow connections, shared reminder lists and chat attachments",
   "release5_8_0Change1": "On slow connections, Home and Messages can open while notes and reminders are loading. Space retries interrupted startup reads automatically.",
   "release5_8_0Change2": "Create the configuration and management script in one step. Change the local port without editing Compose files.",

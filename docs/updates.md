@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.8.1-rc.1
+
+Rebuild the app and its web assets together. Keep the existing volumes, encryption keys and settings. The database schema, backup format and Media API are unchanged from 5.8.0.
+
 ## 5.8.0
 
 Keep the existing `.env`, Compose project name, file order, keys and volumes. No database changes are required. To add the optional management script, run `python3 scripts/init-env.py --setup-only` from the checkout. Before using it, set the original project and Compose files as described in [the installation guide](../INSTALL.md). Leave any existing script in place. If you change the host port, update any fixed browser URL and proxy upstream to match.
