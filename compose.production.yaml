@@ -10,7 +10,18 @@ services:
     restart: unless-stopped
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-10240}
+      ARCHIVE_MAX_GB: ${ARCHIVE_MAX_GB:-50}
       NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1},app
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        # Match app.archive_stream.maximum_upload, including encrypted framing.
+        gb=$$(expr "$$ARCHIVE_MAX_GB" + 0)
+        test "$$gb" -ge 1 && test "$$gb" -le 1024 || exit 1
+        export CADDY_RESTORE_MAX_BYTES=$$((gb * 1024 * 1024 * 1024 + (gb * 1024 + 2) * 64 + 128))
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     ports:
       - "80:80"
       - "443:443"

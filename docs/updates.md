@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.8.2-rc.1
+
+Rebuild the application and web assets. If you use the Caddy overlay, recreate Caddy with the updated configuration and your existing Compose files. The proxy now reads MAX_FILE_SIZE_MB and ARCHIVE_MAX_GB. See [the installation guide](../INSTALL.md) for standalone proxy settings. Keep existing volumes and encryption keys. No schema migration is required.
+
 ## 5.8.1
 
 Rebuild the app and its web assets together. Keep the existing volumes, encryption keys and settings. The database schema, backup format and Media API are unchanged from 5.8.0.
