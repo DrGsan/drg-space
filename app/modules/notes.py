@@ -102,10 +102,11 @@ def validate_blocks(blocks,fail):
 
 
 def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,router=None,*,assistant_admin=None,rate=None):
+    allow_database_conversion=router is None
     router=router or Router()
     def owned(c,nid,uid,include_deleted=False):
         return note_access(c,nid,uid,fail,include_deleted)
-    def serialize(n,c=None,uid=None,session=None,catalog=False):
+    def serialize(n,c=None,uid=None,session=None,catalog=False,*,single=True):
         from app.notion_sync import presentation
         if c is not None:n=presentation.page(c,n,uid)
         d=dict(n);d.pop('user_id',None);d.pop('trash_batch',None)
@@ -141,6 +142,9 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
             d['role']=page_role(c,n,uid);d['manage']=can_manage(c,n,uid)
             from app.note_locks import lock_status
             if session:d.update(lock_status(c,n,session,now))
+            if single and not catalog and allow_database_conversion:
+                from app.note_databases import can_convert_to_database
+                d['can_convert_to_database']=can_convert_to_database(c,n,uid)
         return d
     def descendants(c,nid,uid):
         owned(c,nid,uid,True)
@@ -187,8 +191,10 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
             rows=[r for r in rows if bool(r['deleted'])==trash]
             from app.note_catalog import preload as preload_metadata,conditional
             preload_metadata(c,rows,s['user_id'],s,now())
-            result=[serialize(r,c,s['user_id'],s,catalog=catalog) for r in rows]
-            if not trash:result.sort(key=lambda n:(n['position'],-n['updated']))
+            result=[serialize(r,c,s['user_id'],s,catalog=catalog,single=False) for r in rows]
+            # Imported siblings can share both the position and timestamp.
+            # Database scan order must not invalidate an unchanged catalog.
+            if not trash:result.sort(key=lambda n:(n['position'],-n['updated'],n['id']))
             return conditional(result,s,catalog_revision) if catalog and catalog_revision is not None else result
 
     def insert_page(c,data,s):

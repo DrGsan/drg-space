@@ -34,6 +34,19 @@ def test_private_note_read_and_save_do_not_build_workspace_access_index(monkeypa
     assert guest.get('/api/notes/'+identity).status_code==404
 
 
+def test_tied_import_positions_keep_the_same_catalog_revision_in_any_query_order(monkeypatch):
+    from app.modules import notes
+    c, _, _ = owner()
+    a, b = note(c), note(c)
+    with m.db() as db:
+        db.execute('UPDATE notes SET position=0, updated=? WHERE id IN (?,?)', (m.now(), a, b))
+    first = catalog(c)
+    read = notes.visible_rows
+    monkeypatch.setattr(notes, 'visible_rows', lambda *args, **kwargs: read(*args, **kwargs)[::-1])
+    assert catalog(c, first['revision'])['unchanged']
+    assert c.get('/api/notes?catalog=true').json() == first['notes']
+
+
 def test_thousand_note_catalog_is_batched_and_unchanged_transfer_is_small(monkeypatch):
     c,s,p,service,stamp=initialized();p.blocks[ROOT]=[paragraph("Hello")]
     rid,mapping=imported(service,s)

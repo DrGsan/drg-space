@@ -6,6 +6,59 @@ import secrets
 from app.modules.social import note_access, space_access
 
 
+def _blank_blocks(raw):
+    """Only the untouched editor placeholder may accompany an empty body."""
+    if raw is None:
+        return True
+    try:
+        blocks = json.loads(raw)
+    except (TypeError, ValueError):
+        return False
+    if blocks == []:
+        return True
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
+        return False
+    block = blocks[0]
+    if (block.get('type') != 'paragraph' or set(block) - {'id', 'type', 'props', 'content', 'children'}
+            or block.get('content', []) != [] or block.get('children', []) != []):
+        return False
+    props = block.get('props', {})
+    defaults = {'backgroundColor': 'default', 'textColor': 'default', 'textAlignment': 'left',
+                'title': '', 'description': '', 'url': ''}
+    return isinstance(props, dict) and all(key in defaults and defaults[key] == value for key, value in props.items())
+
+
+def can_convert_to_database(c, note, uid):
+    """The same predicate drives the page action and the locked write transaction."""
+    if (note['user_id'] != uid or note['space_id'] is not None or note['deleted'] is not None
+            or note['locked'] or note['body'] or not _blank_blocks(note['blocks'])):
+        return False
+    from app.federation.notes import collaborative
+    if collaborative(c, note):
+        return False
+    # Even a visually blank page can have dependants, including soft-deleted
+    # children, uploads pending editor insertion and unpublished revision data.
+    eligible = c.execute('''
+        SELECT 1 FROM notes n WHERE n.id=? AND NOT (
+            EXISTS(SELECT 1 FROM note_databases WHERE note_id=n.id)
+            OR EXISTS(SELECT 1 FROM database_records WHERE note_id=n.id)
+            OR EXISTS(SELECT 1 FROM notion_pages WHERE note_id=n.id)
+            OR EXISTS(SELECT 1 FROM notes child WHERE child.parent_id=n.id)
+            OR EXISTS(SELECT 1 FROM note_comments WHERE note_id=n.id)
+            OR EXISTS(SELECT 1 FROM note_assets WHERE note_id=n.id)
+            OR EXISTS(SELECT 1 FROM files WHERE id=n.id)
+            OR EXISTS(SELECT 1 FROM files WHERE user_id=n.user_id AND parent_id=n.id)
+            OR EXISTS(SELECT 1 FROM shares WHERE note_id=n.id AND revoked=0)
+        )
+    ''', (note['id'],)).fetchone()
+    if not eligible:
+        return False
+    # Pauses while typing the title create revisions too. Retain those, but
+    # never hide a previously edited document behind the database interface.
+    history = c.execute('SELECT body,blocks FROM note_revisions WHERE note_id=?', (note['id'],))
+    return all(not row['body'] and _blank_blocks(row['blocks']) for row in history)
+
+
 class DatabaseOperations:
     def __init__(self, connection, uid, session, now, fail, *, scope=None):
         self.c, self.uid, self.session = connection, uid, session
@@ -114,8 +167,33 @@ class DatabaseOperations:
         except (FormulaError, HTTPError, ValueError, TypeError, KeyError) as error:
             return {'value': None, 'error': 'Вычисляемое свойство недоступно.' if self.scope else str(error.detail) if isinstance(error, HTTPError) else str(error)}
 
-    def create(self, title, parent_id=None, space_id=None):
-        from app.modules.notion import DEFAULT_PROPERTIES, DEFAULT_VIEWS
+    def _initialize(self, nid, initial_view):
+        from app.modules.notion import database_defaults
+        properties, views = database_defaults(initial_view)
+        self.c.execute('INSERT INTO note_databases(note_id,properties,views) VALUES(?,?,?)',
+                       (nid, json.dumps(properties), json.dumps(views)))
+        return {'id': nid}
+
+    def convert(self, nid, version, initial_view):
+        note = self.access(nid, True)
+        if self.scope or note['user_id'] != self.uid:
+            self.fail(403, localized_message('onlyOwnerCanChangePersonalTree'))
+        if note['locked']:
+            self.fail(423, localized_message('thePageIsLockedByTheAuthor'))
+        if note['version'] != version:
+            self.fail(409, localized_message('thePageHasBeenChangedOpenItAgain'))
+        if not can_convert_to_database(self.c, note, self.uid):
+            self.fail(409, localized_message('databaseConversionUnavailable'))
+        # A nonempty block array mounts a read-only document above database tabs.
+        # Only the verified editor placeholder can be present at this point.
+        blocks = '[]' if note['blocks'] is not None else None
+        changed = self.c.execute('UPDATE notes SET blocks=?,updated=?,version=version+1 WHERE id=? AND version=?',
+                                 (blocks, self.now(), nid, version))
+        if changed.rowcount != 1:
+            self.fail(409, localized_message('thePageHasBeenChangedOpenItAgain'))
+        return self._initialize(nid, initial_view)
+
+    def create(self, title, parent_id=None, space_id=None, *, initial_view=None):
         if not title.strip():
             self.fail(422, localized_message('enterTheName'))
         if parent_id:
@@ -128,9 +206,7 @@ class DatabaseOperations:
         nid = secrets.token_urlsafe(12)
         self.c.execute('INSERT INTO notes(id,user_id,title,body,blocks,parent_id,space_id,icon,full_width,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                        (nid, parent['user_id'] if parent_id and not space_id else self.uid, title.strip(), '', '[]', parent_id, space_id, '▦', 1, self.now(), self.now()))
-        self.c.execute('INSERT INTO note_databases(note_id,properties,views) VALUES(?,?,?)',
-                       (nid, json.dumps(DEFAULT_PROPERTIES), json.dumps(DEFAULT_VIEWS)))
-        return {'id': nid}
+        return self._initialize(nid, initial_view)
 
     def title(self, nid, title, version):
         if not title.strip():

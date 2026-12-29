@@ -17,7 +17,7 @@ import { $, esc, date } from "../../core/ui.js";
 import { collaborativePage } from "./collaboration.js";
 import {mountHistory} from "./history.js";
 import { loadEditor,mountBlockEditor,pageBlocks,pageLinkIds,subpagePlaceholder } from "./editor-runtime.js";
-import { mountDatabase, recordForm, display } from './database.js';
+import { mountDatabase, recordForm, display, viewNames } from './database.js';
 import { mountDiscussions, permissionsDialog, mentionsDialog } from './discussions.js';
 import { templates } from "./templates.js";
 import "./workspace.css";
@@ -485,8 +485,104 @@ class NotesWorkspace {
     const previous=this.page?.id;
     if(parent===previous&&this.page?.isDraft){if(!(await this.persistDraft()))return;parent=this.page.id;}
     if(!(await this.flush()))return;
-    const el=this.ctx.modal(`<h2>${tHtml("notes:newNotesBase")}</h2><form id="create-database-form"><label for="database-title">${tHtml("notes:baseName")}</label><input id="database-title" required maxlength="200" placeholder="${tHtml("notes:projectsBooksPlans")}"><button class="primary" type="submit">${tHtml("notes:createBase")}</button><p class="error" role="alert"></p></form>`);
-    $('#create-database-form',el).onsubmit=async e=>{e.preventDefault();try{const d=await this.ctx.api('/databases','POST',{title:$('#database-title',el).value.trim(),parent_id:parent,space_id:parent?(this.state.notes.find(n=>n.id===parent)?.space_id||null):this.workspaceScope()==='private'?null:this.workspaceScope()});$('.modal-close',el).click();await this.refresh();if(blockId&&this.handle){this.handle.editor.updateBlock(blockId,{type:'pageLink',props:{pageId:d.id,title:$('#database-title',el).value.trim()}});this.changed();if(!(await this.flush()))return;}await this.open(d.id,false);}catch(error){$('.error',el).textContent=error.message;}};
+    const options=Object.entries(viewNames).map(([id,label])=>`<option value="${id}">${esc(label)}</option>`).join('');
+    const el=this.ctx.modal(`<h2>${tHtml("notes:newNotesBase")}</h2><form id="create-database-form">
+      <label for="database-title">${tHtml("notes:baseName")}</label>
+      <input id="database-title" required maxlength="200" placeholder="${tHtml("notes:projectsBooksPlans")}">
+      <label for="database-view">${tHtml('notes:initialView')}</label>
+      <select id="database-view">${options}</select>
+      <button class="primary" type="submit">${tHtml("notes:createBase")}</button><p class="error" role="alert"></p></form>`);
+    const submit=$('button[type=submit]',el);
+    $('#create-database-form',el).onsubmit=async e=>{
+      e.preventDefault();
+      if(submit.disabled)return;
+      submit.disabled=true;
+      const source=this.page,sequence=this.sequence,read=this.pageRead;
+      try{
+        const title=$('#database-title',el).value.trim();
+        const space=parent?this.state.notes.find(n=>n.id===parent)?.space_id:this.workspaceScope();
+        const d=await this.ctx.api('/databases','POST',{
+          title,parent_id:parent,space_id:space==='private'?null:space||null,initial_view:$('#database-view',el).value,
+        });
+        const active=el.isConnected;
+        if(active)$('.modal-close',el).click();
+        await this.refresh();
+        if(this.disposed||!active||this.page!==source||this.pageRead!==read||this.sequence!==sequence)return;
+        if(blockId&&this.page?.id===parent&&this.handle){
+          this.handle.editor.updateBlock(blockId,{type:'pageLink',props:{pageId:d.id,title}});
+          this.changed();
+        }
+        await this.open(d.id);
+      }catch(error){
+        if(el.isConnected){$('.error',el).textContent=error.message;submit.disabled=false;}
+        else if(!this.disposed)this.ctx.toast(error.message);
+      }
+    };
+  }
+  canStartDatabase(){
+    const page=this.page;
+    if(!page||(!page.isDraft&&!page.can_convert_to_database)||page.locked||this.live||
+       this.sourceDirty||this.mode!=='blocks'||!this.handle||this.recoveryBlocked||this.recoverySnapshot)return false;
+    const [block,...others]=this.handle.document();
+    return !others.length&&block?.type==='paragraph'&&!block.content?.length&&!block.children?.length;
+  }
+  showPageStarters(){
+    if(!this.canStartDatabase())return;
+    const panel=document.createElement('div');
+    panel.className='page-starters';
+    panel.innerHTML=`<div class="page-starters-label" id="start-db-label">${tHtml('notes:startDatabase')}</div>
+      <div class="start-views" role="group" aria-labelledby="start-db-label">${Object.entries(viewNames).map(([type,label])=>
+        `<button type="button" data-start-view="${type}">${pageMenuIcon(type)}${esc(label)}</button>`).join('')}</div>
+      <div class="start-actions">
+        <button type="button" data-start-template>${pageMenuIcon('source')}${tHtml('notes:templates')}</button>
+        <button type="button" data-start-import title="${tHtml('notes:importMarkdownNotionZip')}">${pageMenuIcon('import')}${tHtml('notes:startImport')}</button>
+      </div>`;
+    $('[data-start-template]',panel).onclick=()=>this.templatePicker(this.page);
+    $('[data-start-import]',panel).onclick=()=>this.import();
+    panel.querySelectorAll('[data-start-view]').forEach(button=>{
+      button.onclick=()=>this.startDatabase(button.dataset.startView,panel);
+    });
+    $('#block-editor',this.host).after(panel);
+  }
+  async startDatabase(initialView,panel){
+    if(this.startingDatabase||!this.canStartDatabase())return;
+    this.startingDatabase=true;
+    const page=this.page,screen=$('#notion-page',this.host),source=this.pageRead;
+    const current=()=>!this.disposed&&this.page===page&&!source.signal.aborted;
+    try{
+      if(!(await this.flush())||!current()||!this.canStartDatabase())return;
+      screen.inert=true;
+      panel.setAttribute('aria-busy','true');
+      const result=page.isDraft
+        ?await this.ctx.api('/databases','POST',{title:tText('notes:newNotesBase'),initial_view:initialView})
+        :await this.ctx.api('/notes/'+page.id+'/database','POST',{version:page.version,initial_view:initialView});
+      if(!current())return;
+      panel.remove();
+      const rename=page.isDraft;
+      this.discardDraft();
+      // The write has committed. A failed catalog read must never repeat it.
+      try{await this.refresh();}
+      catch{
+        if(current())location.assign('/page/'+result.id);
+        return;
+      }
+      if(!current())return;
+      const opening=this.open(result.id,false),read=this.pageRead;
+      await opening;
+      if(this.disposed||read.signal.aborted)return;
+      if(this.page===page){location.assign('/page/'+result.id);return;}
+      if(rename&&this.page?.id===result.id){
+        screen.inert=false;
+        const title=$('#page-title',this.host);
+        title?.focus();
+        title?.select();
+      }
+    }catch(error){this.ctx.toast(error.message);}
+    finally{
+      screen.inert=false;
+      this.startingDatabase=false;
+      panel.removeAttribute('aria-busy');
+    }
   }
   async createChild(parent,template=templates[0],blockId=null){
     if(this.subpageCreating)return null;this.subpageCreating=true;
@@ -611,8 +707,8 @@ class NotesWorkspace {
     this.sequence = 0;
     const fragment=location.pathname==='/page/'+id?location.hash:'';
     history.replaceState({}, "", page.isDraft?"/":"/page/" + id + fragment);
-    this.renderPage();
     this.recoveryBlocked=false;this.recoverySnapshot=null;
+    this.renderPage();
     if(!page.isDraft)loadNoteRecovery(this.ctx,page.id).then(snapshot=>{if(snapshot&&!this.disposed&&this.page?.id===page.id&&!this.recoveryBlocked)this.showNoteRecovery(page.id,snapshot,false,true);}).catch(error=>{if(!this.disposed&&this.page?.id===page.id)this.ctx.toast(error.message);});
     if(this.narrowSidebar.matches)this.sidebar(false);
     this.tree();
@@ -624,6 +720,7 @@ class NotesWorkspace {
     clearTimeout(this.timer);clearTimeout(this.maxSaveTimer);this.recoveryBlocked=true;
     const title=$('#page-title',this.host).value.trim()||tText("notes:untitled"),body=this.sourceDirty?$('#markdown-source',this.host).value:this.handle.markdown(),blocks=this.sourceDirty?pageBlocks({title,body,blocks:null}):structuredClone(this.handle.document()),snapshot={title,body,blocks,base_version:this.page.version,created:Date.now()};
     this.handle.editor.isEditable=false;$('#page-title',this.host).disabled=true;$('#markdown-source',this.host).readOnly=true;this.recoverySnapshot=snapshot;
+    $('.page-starters',this.host)?.remove();
     let saved=true;try{await saveNoteRecovery(this.ctx,id,snapshot);}catch(problem){saved=false;this.ctx.toast(problem.message);}
     if(this.disposed||this.page?.id!==id)return true;this.showNoteRecovery(id,snapshot,true,saved);$('#page-save-status',this.host).textContent=saved?tText("notes:localDraftSaved"):tText("notes:copyLocalText");$('#retry-page-save',this.host).hidden=true;return true;
   }
@@ -848,6 +945,7 @@ class NotesWorkspace {
     });
     this.subpageLinksKey=JSON.stringify(pageLinkIds(this.handle.document()));
     if(this.handle.normalizedOnLoad&&!this.live)this.changed();
+    this.showPageStarters();
     $("#page-title", this.host).oninput = () => {if(this.live)this.live.title($("#page-title",this.host).value);else this.changed();};
     $("#markdown-source", this.host).oninput = () => {
       this.sourceDirty = true;
@@ -883,6 +981,8 @@ class NotesWorkspace {
       this.changed();
     }
     this.mode = mode;
+    $('.page-starters',this.host)?.remove();
+    if(mode==='blocks')this.showPageStarters();
     $("#block-editor", this.host).hidden = mode !== "blocks";
     $("#markdown-source", this.host).hidden = mode !== "markdown";
   }
@@ -890,6 +990,8 @@ class NotesWorkspace {
     // Toggling Tiptap's editability can deliver a queued onChange. The source
     // is frozen during a transfer; remote revisions are tracked by onVersion.
     if (this.disposed || this.transferBusy) return;
+    const starters=$('.page-starters',this.host);
+    if(starters&&!this.canStartDatabase())starters.remove();
     this.sequence++;
     this.state.dirty = true;
     $("#page-save-status", this.host).textContent = tText("notes:changesPending");
@@ -965,6 +1067,7 @@ class NotesWorkspace {
         );
         const joinCollaboration=!!saved.federation_shared&&!this.live;
         Object.assign(this.page,saved);delete this.page.isDraft;
+        if(!saved.can_convert_to_database)$('.page-starters',this.host)?.remove();
         // A remote reader may have initialized an inherited database record
         // while this owner was editing its previous private representation.
         // Drain any newer local snapshot before changing save protocols.
@@ -1107,9 +1210,9 @@ class NotesWorkspace {
     if(direction<0&&index>0)return this.move(id,note.parent_id,siblings[index-1].id);
     if(direction>0&&index>=0&&index<siblings.length-1)return this.move(id,note.parent_id,siblings[index+2]?.id||null);
   }
-  templatePicker() {
+  templatePicker(target=null) {
     const el = this.ctx.modal(
-      `<h2>${tHtml("notes:startWithATemplate")}</h2><div class="template-grid">${templates
+      `<h2>${tHtml("notes:startWithATemplate")}</h2><div class="template-grid">${templates.filter(t=>!target||t.id!=='blank')
           .map(
             (t) =>
               `<button class="template-card" data-template="${t.id}"><span>${t.icon}</span><strong>${t.name}</strong></button>`,
@@ -1118,12 +1221,16 @@ class NotesWorkspace {
     );
     el.querySelectorAll("[data-template]").forEach(
       (b) =>
-        (b.onclick = () => {
+        (b.onclick = async () => {
           $(".modal-close", el).click();
-          this.newPage(
-            null,
-            templates.find((t) => t.id === b.dataset.template),
-          );
+          const template=templates.find(t=>t.id===b.dataset.template);
+          if(!target)return this.newPage(null,template);
+          if(this.disposed||target!==this.page||!this.canStartDatabase())return;
+          const title=$('#page-title',this.host);
+          if(!title.value.trim())title.value=template.name;
+          this.handle.replaceMarkdown(template.body);
+          this.changed();
+          await this.flush();
         }),
     );
   }

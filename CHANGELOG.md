@@ -2,6 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.10.0] — 2026-12-29 — Choose a view on a blank page
+
+- Start a database with a table, board, list, timeline, calendar or gallery. Templates and import are also available on a blank private page.
+- Choose the first view when adding a database from the tools or slash menu. Existing databases and their saved views are unchanged.
+
 ## [5.9.2] — 2026-12-29 — A simpler home page for new members
 
 - New members start with six widgets for the clock, files, reminders, favorite notes, calendar and recent notes.
