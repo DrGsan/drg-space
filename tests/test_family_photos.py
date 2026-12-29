@@ -229,12 +229,13 @@ def test_per_group_grants_cover_gallery_history_original_thumbnail_and_send(conn
 
 def test_grant_enables_module_and_revoke_removes_settings_without_touching_other_modules(connected):
     c,_,_=owner();guest,_=member(c);uid=guest.get('/api/me').json()['id']
+    original=guest.get('/api/me').json()['settings']['modules'] | {'notes':False}
     assert guest.put('/api/modules',json={'enabled':{'notes':False}}).status_code==200
     response=grant(c,uid,[G2,G1,G1])
     assert response.json()=={'ok':True,'enabled':True,'groups':[G1,G2],'write_groups':[]}
     assert guest.get('/api/modules').json()['enabled']['family_photos'] is True
     assert len(guest.get('/api/family-photos/groups').json()['items'])==2
-    assert guest.get('/api/me').json()['settings']['modules']=={'notes':False,'family_photos':True}
+    assert guest.get('/api/me').json()['settings']['modules']==original | {'family_photos':True}
 
     # Old selections submitted by an open admin form must also be discarded.
     response=grant(c,uid,[G1,G2],False)
@@ -242,9 +243,9 @@ def test_grant_enables_module_and_revoke_removes_settings_without_touching_other
     with m.db() as db:
         settings=json.loads(db.execute('SELECT settings FROM users WHERE id=?',(uid,)).fetchone()[0])
     assert 'family_photo_access' not in settings
-    assert settings['modules']=={'notes':False}
+    assert settings['modules']==original
     public=guest.get('/api/me').json()['settings']
-    assert 'family_photo_access' not in public and public['modules']=={'notes':False}
+    assert 'family_photo_access' not in public and public['modules']==original
     modules=guest.get('/api/modules').json()
     assert 'family_photos' not in modules['enabled']
     assert all(item['id']!='family_photos' for item in modules['catalog'])
@@ -254,7 +255,7 @@ def test_grant_enables_module_and_revoke_removes_settings_without_touching_other
     assert 'password' not in saved['profile'] and 'settings' not in saved['profile']
     assert guest.put('/api/modules',json={'enabled':{'family_photos':True}}).status_code==403
     assert guest.put('/api/modules',json={'enabled':{'family_photos':False}}).status_code==200
-    assert guest.get('/api/me').json()['settings']['modules']=={'notes':False}
+    assert guest.get('/api/me').json()['settings']['modules']==original
     assert grant(c,uid,[],False).status_code==200
     assert grant(c,uid,[G2]).status_code==200
     assert guest.get('/api/modules').json()['enabled']['family_photos'] is True

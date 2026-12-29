@@ -34,6 +34,7 @@ def test_default_dashboard_matches_shared_arrangement_without_private_references
     assert default_dashboard()['instances'][0]['config']['label']==''
 
 def test_saved_layouts_and_explicit_disabled_modules_are_preserved():
+    from app.modules.preferences import new_user_settings
     c,_,_=owner();g,_=member(c)
     layout=c.get('/api/dashboard/layout').json()
     layout['instances']=[{'id':'custom_notes','module_id':'notes','title':'Мои страницы','size':'2x1','config':{}}]
@@ -42,8 +43,9 @@ def test_saved_layouts_and_explicit_disabled_modules_are_preserved():
     assert c.get('/api/dashboard/layout').json()==saved
     assert not c.get('/api/modules').json()['enabled']['files']
     assert c.get('/api/modules').json()['enabled']['clock']
-    assert g.get('/api/modules').json()['enabled']['files']
-    assert len(g.get('/api/dashboard/layout').json()['instances'])==13
+    expected=new_user_settings()
+    assert g.get('/api/modules').json()['enabled']['files']==expected['modules']['files']
+    assert g.get('/api/dashboard/layout').json()==expected['dashboard']
 
 def test_system_appearance_default_and_explicit_preferences():
     c,_,_=owner()

@@ -15,6 +15,7 @@ from app.http import FileResponse, JSONResponse
 from app.auth_tokens import AuthTokens
 from app.protection import Protection
 from app.avatar_presets import default_profile
+from app.modules import preferences
 from app.modules.appearance import new_account_appearance
 from app.passwords import NewPassword,PASSWORD_REQUIRES_FACTOR
 from app.version import APP_VERSION, APP_RELEASE, release_for_language
@@ -546,7 +547,9 @@ def register(data:Register,request:Request,response:Response):
             elif not registration_open(c):fail(403,localized_message('registrationIsClosedGetAnInvitationFromThe'))
             if c.execute('SELECT 1 FROM users WHERE login=?',(login,)).fetchone():fail(409,localized_message('theLoginIsAlreadyInUse'))
             uid=secrets.token_hex(16)
-            c.execute('INSERT INTO users(id,login,password,role,settings,created) VALUES(?,?,?,?,?,?)',(uid,login,hashed,'member',json.dumps({'_password_hint':data.password_hint.strip(),'profile':default_profile(),'appearance':new_account_appearance()}),now()))
+            settings = {**preferences.new_user_settings(), '_password_hint': data.password_hint.strip(),
+                        'profile': default_profile(), 'appearance': new_account_appearance()}
+            c.execute('INSERT INTO users(id,login,password,role,settings,created) VALUES(?,?,?,?,?,?)',(uid,login,hashed,'member',json.dumps(settings),now()))
             ensure_default_list(c,uid,now())
             if data.invite:
                 from app.workspace_lifecycle import read,INVITE_PREFIX,join
@@ -573,8 +576,7 @@ web_push.family_photos=family_photos
 app.include_router(family_photos.router)
 from app.modules.localization import create_localization_router
 app.include_router(create_localization_router(db,ready,fail))
-from app.modules.preferences import create_module_services
-modules_router, module_guard = create_module_services(db, ready, fail, integration=family_photos)
+modules_router, module_guard = preferences.create_module_services(db, ready, fail, integration=family_photos)
 app.include_router(modules_router)
 notes_ready = module_guard('notes')
 from app.modules.notes import create_notes_router

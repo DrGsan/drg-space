@@ -1,4 +1,7 @@
 {
+  "release5_9_2Title": "A simpler home page for new members",
+  "release5_9_2Change1": "New members start with six widgets for the clock, files, reminders, favorite notes, calendar and recent notes.",
+  "release5_9_2Change2": "Existing accounts keep their home layout and enabled sections, even if they have never customized them.",
   "release5_9_1Title": "Large file uploads",
   "release5_9_1Change1": "Uploading large files to S3 uses less server memory, including on slow connections.",
   "release5_9_0Title": "Sharing notes with friends",
