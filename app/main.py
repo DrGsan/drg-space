@@ -323,7 +323,7 @@ def confirm_security_action(request, password, code):
     return s
 
 from app.modules.admin_security import router as security_router
-app.include_router(security_router(security_monitor, admin_access, tokens, protection, confirm_security_action))
+app.include_router(security_router(security_monitor, admin_access, protection, confirm_security_action))
 
 def audit_http_result(request, response):
     """Record semantic actions and rejects, without request bodies or secrets."""
@@ -500,7 +500,7 @@ def invite(data: Invite,request: Request):
         if login and c.execute('SELECT 1 FROM users WHERE login=?',(login,)).fetchone():fail(409,localized_message('thisUsernameAlreadyExists'))
         c.execute('INSERT INTO invites VALUES(?,?,?,0)',(digest(token),login,exp))
         value=registration_invites.remember(c,token,s['user_id'],login,data.add_creator_as_friend,stamp)
-        result=registration_invites.serialize(c,digest(token),value,stamp,PUBLIC_URL)
+        result=registration_invites.serialize(digest(token),value,PUBLIC_URL)
     return result
 
 @app.get('/api/invites')
@@ -527,7 +527,7 @@ def revoke_invitation(identity: str,request: Request):
     s=admin_access.proof(request)
     with db() as c:
         c.execute('BEGIN IMMEDIATE');current_manager(c,s,now(),fail)
-        registration_invites.revoke(c,identity,s['user_id'],now(),fail)
+        registration_invites.revoke(c,identity,s['user_id'],fail)
     return {'ok':True}
 
 @app.post('/api/register')
@@ -591,7 +591,7 @@ from app.modules.notion import create_notion_router
 app.include_router(create_notion_router(db,notes_ready,lambda:now(),fail))
 app.include_router(create_social_router(db,ready,lambda:now(),fail,rate))
 from app.modules.realtime import create_realtime_router
-realtime_router=create_realtime_router(db,ready,module_guard,tokens,protection,storage_gate,lambda:now(),fail,PUBLIC_URL,coordinator=process_coordinator)
+realtime_router=create_realtime_router(db,module_guard,tokens,protection,storage_gate,lambda:now(),fail,PUBLIC_URL,coordinator=process_coordinator)
 app.include_router(realtime_router)
 from app.modules.note_blocks import create_note_blocks_router
 app.include_router(create_note_blocks_router(db,notes_ready,owned_note,lambda:now(),fail,realtime_router.publication_update,notes_router.serialize_note))
@@ -608,7 +608,7 @@ from app.modules.weather import create_weather_router
 app.include_router(create_dashboard_router(db,ready,fail))
 app.include_router(create_tasks_router(db,module_guard('tasks'),lambda:now(),fail))
 from app.modules.tracker import create_tracker_router
-app.include_router(create_tracker_router(db,module_guard('tracker'),lambda:now(),fail,rate,DATA))
+app.include_router(create_tracker_router(db,module_guard('tracker'),lambda:now(),rate,DATA))
 app.include_router(create_weather_router(db,module_guard('weather'),rate,lambda:now(),fail))
 from app.production_calendar import ProductionCalendar
 from app.modules.calendar import create_calendar_router
@@ -634,7 +634,7 @@ from app.modules.media import create_media_router
 app.include_router(create_media_router(db,module_guard('media'),rate,lambda:now(),fail,DATA))
 
 from app.modules.admin import create_admin_router
-admin_router=create_admin_router(db,administrator,fail,check_password,ph.hash,protection,lambda:now(),tokens,DATA,cipher,base64.urlsafe_b64encode(hashlib.sha256(APP_SECRET.encode()).digest()).decode(),storage_gate,admin_access)
+admin_router=create_admin_router(db,administrator,fail,ph.hash,protection,lambda:now(),tokens,DATA,cipher,base64.urlsafe_b64encode(hashlib.sha256(APP_SECRET.encode()).digest()).decode(),storage_gate,admin_access)
 app.include_router(admin_router)
 from app.modules.account_lifecycle import create_account_lifecycle_router
 app.include_router(create_account_lifecycle_router(db,ready,check_password,lambda:now(),fail,storage_gate,protection))
@@ -916,7 +916,7 @@ from app.modules.expenses import create_expenses_router
 expenses_router=create_expenses_router(db,module_guard("expenses"),lambda:now(),fail,expiry,PUBLIC_URL,protection,DATA)
 app.include_router(expenses_router)
 from app.modules.registration import create_registration_router
-app.include_router(create_registration_router(db,session,owner,tokens,protection,check_password,ph.hash,cipher,lambda:now(),fail,PUBLIC_URL,admin_access))
+app.include_router(create_registration_router(db,session,tokens,protection,ph.hash,cipher,lambda:now(),fail,PUBLIC_URL,admin_access))
 from app.modules.authenticator import create_authenticator_router
 app.include_router(create_authenticator_router(db,module_guard('authenticator'),cipher,protection,lambda:now(),fail))
 from app.note_locks import create_lock_router

@@ -148,7 +148,7 @@ def test_pending_consent_stays_revocable_after_original_link_expiry():
         pending=invites.read(db,invites.PENDING+uid)
         assert set(pending)=={'version','creator','invite','created','revoked'}
         assert link['url'].split('/')[-1] not in json.dumps(pending)
-        invites.revoke(db,link['id'],pending['creator'],link['expires']+1,m.fail)
+        invites.revoke(db,link['id'],pending['creator'],m.fail)
         result=invites.complete(db,uid,link['expires']+1,m.fail)
         assert result['reason']=='revoked'
         purge_service_records(db,link['expires']+1)

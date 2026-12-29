@@ -401,9 +401,9 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
             while pid:
                 row=own(c,pid,s['user_id']);crumbs.insert(0,serial(row));pid=row['parent_id']
             from app.quota import summary
-            rows=file_module_rows(c,rows,s['user_id'])
+            rows=file_module_rows(c,rows)
             if view=='recent':rows=rows[:200]
-            count=len(file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NOT NULL AND id=trash_batch',(s['user_id'],)),s['user_id']))
+            count=len(file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NOT NULL AND id=trash_batch',(s['user_id'],))))
         # Expiry may release quota; read the ledger after transaction finalization.
         with db() as c:quota=summary(c,s['user_id'])
         from app.secret_vault import exists
@@ -471,7 +471,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
         s=guard(request)
         with db() as c:
             c.execute('BEGIN IMMEDIATE');purge_file_trash(c,now(),s['user_id'])
-            rows=file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NOT NULL AND id=trash_batch ORDER BY deleted DESC,created DESC',(s['user_id'],)),s['user_id'])
+            rows=file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NOT NULL AND id=trash_batch ORDER BY deleted DESC,created DESC',(s['user_id'],)))
         from app.quota import summary
         with db() as c:quota=summary(c,s['user_id'])
         return {'items':[serial(x) for x in rows if not is_chat_file(x['id'])],'quota':quota,'retention_days':7}
@@ -550,12 +550,12 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
     @r.post('/api/files/download')
     def download_selected(data:Selection,request:Request):
         s=guard(request)
-        with db() as c:rows=[dict(x) for x in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL',(s['user_id'],)),s['user_id'])]
+        with db() as c:rows=[dict(x) for x in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL',(s['user_id'],)))]
         return zip_response(rows,data,lambda fid=None:private_check(request,s['user_id'],fid),request)
     @r.get('/api/files/download.zip')
     def zip_download(request:Request,ids:str=Query(default='',max_length=9000)):
         s=guard(request);selection=Selection(ids=[x for x in ids.split(',') if x])
-        with db() as c:rows=[dict(x) for x in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL',(s['user_id'],)),s['user_id'])]
+        with db() as c:rows=[dict(x) for x in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL',(s['user_id'],)))]
         return zip_response(rows,selection,lambda fid=None:private_check(request,s['user_id'],fid),request)
     @r.get('/api/files/{fid}/content')
     def content(fid:str,request:Request):
@@ -828,7 +828,7 @@ def create_files_router(db,ready,guard,tokens,protection,now,fail,data_dir,publi
                 seen.add(node['id']);crumbs.insert(0,serial(node))
                 if node['id']==root['id']:break
                 node=own(c,node['parent_id'],root['user_id'])
-            return {'root':serial(root),'current':serial(current),'items':[serial(x) for x in file_module_rows(c,rows,root['user_id'])],'breadcrumbs':crumbs,'permission':'view' if pending_account(c,root['user_id']) else share['permission'],'expires':share['expires'],'max_file_bytes':MAX_FILE_SIZE,**sharing.budget(c,token)}
+            return {'root':serial(root),'current':serial(current),'items':[serial(x) for x in file_module_rows(c,rows)],'breadcrumbs':crumbs,'permission':'view' if pending_account(c,root['user_id']) else share['permission'],'expires':share['expires'],'max_file_bytes':MAX_FILE_SIZE,**sharing.budget(c,token)}
     @r.get('/api/shared-files/{token}/budget')
     def shared_budget(token:str,request:Request,download_grant:str|None=Query(default=None,max_length=4096)):
         # Access checks are identical to the publication; no catalogue, ZIP or file reads.

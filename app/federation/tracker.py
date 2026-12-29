@@ -160,7 +160,7 @@ def execute(service, connection, peer, intent):
             return result, None
         if intent.operation == 'tracker_deleted_issues':
             from app.tracker_issue_lifecycle import deleted_issues
-            return deleted_issues(c, project['id'], uid, stamp, peer_id), None
+            return deleted_issues(c, project['id'], uid, peer_id=peer_id), None
         if intent.operation == 'tracker_issue_delete':
             from app.tracker_issue_lifecycle import schedule
             return {'ok': True, 'deletion': schedule(c, payload.issue_id, uid, payload.version, payload.project_version, payload.confirmation, stamp, peer_id)}, None

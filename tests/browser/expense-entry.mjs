@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {appSection} from './notes-ui.js';
 const engine=process.env.DRG_BROWSER_ENGINE||'chromium',origin='http://127.0.0.1:8058',dir=await mkdtemp(tmpdir()+'/drg-expense-test-'),out='artifacts/expense-release-review';
 await mkdir(out,{recursive:true});
-const server=spawn('.venv/bin/python',['-m','gunicorn','--config','gunicorn.conf.py','--bind','127.0.0.1:8058','tests.browser_app:app'],{env:{...process.env,DATA_DIR:dir,DATABASE_URL:'',DATA_ENCRYPTION_ENABLED:'true',DATA_ENCRYPTION_KEY:'dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGU=',APP_SECRET:'expense-browser-test-'.repeat(5),SETUP_TOKEN:'expense-test-setup',PUBLIC_URL:origin,CALL_STUN_URLS:'',CALL_TURN_URLS:'',FEDERATION_PUBLIC_URL:''},stdio:['ignore','ignore','pipe']});
+const server=spawn(process.env.DRG_PYTHON||'.venv/bin/python',['-m','gunicorn','--config','gunicorn.conf.py','--bind','127.0.0.1:8058','tests.browser_app:app'],{env:{...process.env,DATA_DIR:dir,DATABASE_URL:'',DATA_ENCRYPTION_ENABLED:'true',DATA_ENCRYPTION_KEY:'dGVzdC1vbmx5LWVuY3J5cHRpb24ta2V5LTMyLWJ5dGU=',APP_SECRET:'expense-browser-test-'.repeat(5),SETUP_TOKEN:'expense-test-setup',PUBLIC_URL:origin,CALL_STUN_URLS:'',CALL_TURN_URLS:'',FEDERATION_PUBLIC_URL:''},stdio:['ignore','ignore','pipe']});
 let logs='',browser;server.stderr.on('data',x=>logs=(logs+x).slice(-4000));
 try{
  for(let i=0;i<150;i++){try{if((await fetch(origin+'/api/health')).ok)break;}catch{}if(server.exitCode!==null)throw Error(logs);await new Promise(r=>setTimeout(r,100));}
@@ -47,6 +47,8 @@ try{
    const box=await widget.locator('[data-widget-body]').boundingBox(),footer=await widget.locator('.expense-widget-footer').boundingBox();assert(footer.y+footer.height<=box.y+box.height+1);
  }
  await page.screenshot({path:out+'/mixed-currency-widgets-'+engine+'.png',fullPage:true});await appSection(page,'Раздельный счёт');
+ // Wait for the section to finish switching before the reload restores the last view.
+ await expect(page.locator(`[data-event-id="${rub.id}"]`)).toBeVisible();
  // Pair editing, individual allocation, drag-selection dismissal and the shared photo gallery.
  const pair=await api('/expenses',{title:'Ужин с друзьями · пары',currency:'RUB',participants:[{id:'me',name:'Вы'},{id:'wife',name:'Жена'},{id:'vova',name:'Вова'},{id:'nastya',name:'Настя'}]});
  await page.reload();await page.locator(`[data-event-id="${pair.id}"]`).click();await page.locator('[data-add-expense]').click();

@@ -48,7 +48,7 @@ class ChatPreferences(BaseModel):
     favorite:StrictBool|None=None
     pinned:StrictBool|None=None
 
-def create_realtime_router(db,ready,guards,tokens,protection,gate,now,fail,public_url,*,coordinator=None):
+def create_realtime_router(db,guards,tokens,protection,gate,now,fail,public_url,*,coordinator=None):
     router=Router();rooms={}
     chat_locks=WeakValueDictionary()
     def auth(ws,kind,target):
