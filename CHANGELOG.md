@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.9.1] — 2026-12-29 — Large file uploads
+
+- Uploading large files to S3 uses less server memory, including on slow connections.
+
 ## [5.9.0] — 2026-12-29 — Sharing notes with friends
 
 - Invite friends from your own server and other servers in one Share menu. External friends display their server name.

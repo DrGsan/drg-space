@@ -7,7 +7,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app.data_crypto import DataCipher, StorageError
-from app.file_store import FileStore
+from app.file_store import FileStore, S3Writer
 from app.quota import usage
 from tests.test_security import m, owner, reset
 from tests.test_widgets import enable
@@ -46,7 +46,7 @@ class MultipartS3:
         self.events.append(('part', PartNumber))
         if self.fail == 'upload_part' and PartNumber == 2:
             self.failure('UploadPart')
-        body = bytes(Body)
+        body = Body.read()
         etag = '"' + hashlib.sha256(body).hexdigest() + '"'
         active['parts'][PartNumber] = (etag, body)
         return {'ETag': etag}
@@ -86,6 +86,33 @@ class MultipartS3:
         self.events.append(('delete', Key))
         self.objects.pop((Bucket, Key), None)
         return {}
+
+
+@pytest.mark.parametrize("tail", [b"", b"last"])
+def test_part_stream_reused_and_rewindable_without_trailing_bytes(tail):
+    class RetryingS3(MultipartS3):
+        stream = None
+
+        def upload_part(self, **params):
+            stream = params["Body"]
+            if self.stream is None:
+                self.stream = stream
+            assert stream is self.stream and stream.tell() == 0
+            # Simulate the transport consuming data before a retry.
+            stream.read(1024)
+            stream.seek(0)
+            return super().upload_part(**params)
+
+    client = RetryingS3()
+    writer = S3Writer(client, "bucket", "key")
+    size = writer.PART_SIZE
+    expected = b"a" * size + b"b" * size + tail
+    writer.write(expected[:17])
+    writer.write(expected[17:])
+    writer.finish()
+    assert client.stream.closed
+    assert client.objects[("bucket", "key")] == expected
+    assert len(client.completed_parts) == (3 if tail else 2)
 
 
 @pytest.fixture(scope='module')

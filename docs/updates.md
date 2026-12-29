@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.9.1
+
+Keep your existing Compose project, overlays, volumes, encryption keys and environment file. From the updated checkout run `docker compose up -d --build --no-deps --wait app` with the same Compose files as before. No database migration, new environment variable or Media update is required. Existing files and the encrypted storage format are unchanged.
+
 ## 5.9.0
 
 Update the server and web assets together. Keep the existing Compose project name, environment file, volumes, encryption keys and any overlays. For a standard installation run `docker compose up -d --build --no-deps --wait app` from the updated checkout. If using overlays, pass the same `-f` options as before to `docker compose`.
