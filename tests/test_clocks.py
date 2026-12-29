@@ -7,16 +7,17 @@ from tests.test_admin import backup,headers
 from app import main as m
 
 
-def test_new_accounts_share_the_portable_default_layout_and_switches_remain_independent():
+def test_member_clock_settings_are_independent_of_owner_defaults():
+    from app.modules.preferences import new_user_settings
     from app.modules.widget_models import default_dashboard
     c,_,_=owner();g,_=member(c)
-    for user in (c,g):
-        enabled=user.get('/api/modules').json()['enabled']
-        assert all(value for key,value in enabled.items() if key!='tracker')
-        assert user.get('/api/dashboard/layout').json()==default_dashboard()
-        clock=next(w for w in user.get('/api/dashboard/layout').json()['instances'] if w['module_id']=='clock')
+    assert 'dashboard' not in c.get('/api/me').json()['settings']
+    assert c.get('/api/dashboard/layout').json()==default_dashboard()
+    initial=g.get('/api/dashboard/layout').json()
+    assert initial==new_user_settings()['dashboard']
+    assert initial==g.get('/api/me').json()['settings']['dashboard']
+    for clock in (w for w in initial['instances'] if w['module_id']=='clock'):
         assert clock['config']['timezone']=='local'
-        assert 'dashboard' not in user.get('/api/me').json()['settings']
     assert c.put('/api/modules',json={'enabled':{'clock':False}}).status_code==200
     assert g.get('/api/modules').json()['enabled']['clock']
 

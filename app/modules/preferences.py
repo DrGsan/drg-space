@@ -24,6 +24,20 @@ MODULES = {
 
 SECTION_MODULES = frozenset(mid for mid, spec in MODULES.items() if spec['kind'] == 'module')
 
+def new_user_settings():
+    """Snapshot portable defaults only when an ordinary account is created."""
+    from app.modules.widget_models import default_dashboard
+    # Keep the full fallback for existing accounts without a saved layout.
+    layout = default_dashboard()
+    widgets = {w['module_id']: w for w in layout['instances']}
+    layout['instances'] = [
+        widgets[mid] for mid in ('clock', 'files', 'tasks', 'favorites', 'calendar', 'notes')
+    ]
+    return {
+        'modules': {mid: spec['default_enabled'] for mid, spec in MODULES.items() if mid in SECTION_MODULES},
+        'dashboard': layout,
+    }
+
 def section_preferences(settings):
     """Persist switches only for sections; old widget switches describe placement."""
     return {mid: value for mid, value in settings.get('modules', {}).items() if mid in SECTION_MODULES or mid == 'family_photos'}

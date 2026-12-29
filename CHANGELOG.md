@@ -2,6 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.9.2] — 2026-12-29 — A simpler home page for new members
+
+- New members start with six widgets for the clock, files, reminders, favorite notes, calendar and recent notes.
+- Existing accounts keep their home layout and enabled sections, even if they have never customized them.
+
 ## [5.9.1] — 2026-12-29 — Large file uploads
 
 - Uploading large files to S3 uses less server memory, including on slow connections.

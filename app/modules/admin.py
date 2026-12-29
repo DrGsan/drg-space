@@ -23,6 +23,7 @@ from app.passwords import NewPassword,PASSWORD_REQUIRES_FACTOR,clear_enrollment
 from app.data_crypto import media_store
 from app.modules.profile import AVATAR_LIMIT,thumbnail,profile_name,save_avatar,select_preset
 from app.avatar_presets import PRESETS,default_profile,artwork
+from app.modules import preferences
 from app.modules.appearance import new_account_appearance
 from PIL import Image,UnidentifiedImageError
 from typing import Annotated, Literal
@@ -229,7 +230,9 @@ def create_admin_router(db,owner,fail,check_password,hash_password,protection,no
                 with db() as c:
                     c.execute('BEGIN IMMEDIATE');current_manager(c,manager,now(),fail)
                     if c.execute('SELECT 1 FROM users WHERE login=?',(login,)).fetchone():fail(409,localized_message('theLoginIsAlreadyInUse'))
-                    settings={'profile':{**({} if data.remove_avatar else default_profile()),'display_name':name},'_two_factor_disabled':True,'appearance':new_account_appearance()}
+                    settings = {**preferences.new_user_settings(), '_two_factor_disabled': True,
+                                'profile': {**({} if data.remove_avatar else default_profile()), 'display_name': name},
+                                'appearance': new_account_appearance()}
                     if data.avatar_preset:settings['profile']['avatar_preset']=data.avatar_preset
                     c.execute('INSERT INTO users(id,login,password,role,settings,created) VALUES(?,?,?,?,?,?)',(uid,login,hashed,'member',json.dumps(settings),now()))
                     connect(c,admin,uid,data)
