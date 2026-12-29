@@ -3,14 +3,9 @@ import time
 from urllib.parse import urlencode
 
 from app.federation.actors import verify_result
-from app.http import HTTPError
 from app.modules.tracker import create_tracker_router
 from tests.test_federation_messages import peers
 from tests.test_federation_runtime import databases
-
-
-def fail(status, message):
-    raise HTTPError(status, message)
 
 
 def api(node, method, path, body=None, *, status=200):
@@ -42,7 +37,7 @@ def test_project_roles_and_comments_across_both_servers(peers):
         with node.db.connection() as c:
             c.execute('UPDATE users SET settings=? WHERE id=?', ('{"modules":{"tracker":true}}', node.uid))
         router = create_tracker_router(node.db.connection, lambda request, uid=node.uid: {'user_id': uid},
-                                       lambda: int(time.time()), fail, lambda *args, **kwargs: None, node.db.root)
+                                       lambda: int(time.time()), lambda *args, **kwargs: None, node.db.root)
         node.runtime.main.app.include_router(router)
 
     for owner, guest in (peers, peers[::-1]):

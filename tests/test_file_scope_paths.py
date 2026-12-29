@@ -43,12 +43,12 @@ def test_selected_paths_keep_note_tracker_and_moved_linked_attachments_hidden(da
         file(c,uid,'moved-link','ordinary')
         c.execute('INSERT INTO tracker_attachments(id,issue_id,actor_id,created) VALUES(?,?,?,?)',('moved-link',issue['id'],uid,3))
         selected=list(c.execute("SELECT * FROM files WHERE id IN ('visible','note-leaf','tracker-leaf','moved-link')"))
-        assert [row['id'] for row in file_module_rows(c,selected,uid)]==['visible']
+        assert [row['id'] for row in file_module_rows(c,selected)]==['visible']
         assert note_attachment_ids(c,uid,selected=selected)=={'note-leaf'}
         assert is_tracker_file(c,next(row for row in selected if row['id']=='moved-link'))
         assert is_tracker_file(c,next(row for row in selected if row['id']=='tracker-leaf'))
         assert not is_tracker_file(c,next(row for row in selected if row['id']=='visible'))
-        assert file_module_rows(c,[],uid)==[]
+        assert file_module_rows(c,[])==[]
 
 
 @pytest.mark.parametrize('engine', ['sqlite', 'postgres'])
@@ -60,7 +60,7 @@ def test_ancestor_cycles_and_multiple_query_chunks_preserve_every_visible_row(da
         c.execute('UPDATE files SET parent_id=? WHERE id=?',('cycle-b','cycle-a'))
         for number in range(520):file(c,uid,f'visible-{number}')
         selected=list(c.execute('SELECT * FROM files'))
-        assert {row['id'] for row in file_module_rows(c,selected,uid)}=={row['id'] for row in selected}
+        assert {row['id'] for row in file_module_rows(c,selected)}=={row['id'] for row in selected}
         assert not is_tracker_file(c,next(row for row in selected if row['id']=='cycle-a'))
 
 
@@ -97,7 +97,7 @@ def test_scoped_file_checks_retain_postgres_project_lock(databases):
     with ThreadPoolExecutor(max_workers=1) as worker:
         with backend.connection() as c:
             selected=list(c.execute('SELECT * FROM files WHERE id=?',('legacy-leaf',)))
-            assert file_module_rows(c,selected,uid)==[]
+            assert file_module_rows(c,selected)==[]
             future=worker.submit(delete_lock);waiting=pid.get(timeout=5);deadline=time.monotonic()+5
             while not future.done() and time.monotonic()<deadline:
                 blocked=c.raw.execute('SELECT 1 FROM pg_locks WHERE pid=%s AND NOT granted',(waiting,)).fetchone()

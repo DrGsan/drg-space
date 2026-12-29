@@ -33,7 +33,7 @@ class Review(BaseModel):
     status: Literal['open', 'reviewed']
 
 
-def router(monitor, admin_access, tokens, protection, strong_confirm):
+def router(monitor, admin_access, protection, strong_confirm):
     routes = Router()
     db, now = monitor.db, monitor.now
 

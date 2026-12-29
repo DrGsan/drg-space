@@ -241,7 +241,7 @@ class DatabaseOperations:
                 validate_links(self.c, note, properties, values, self.uid, self.fail, scope=self.scope, old=old)
                 old_links = {key: value for key, value in values.items()
                              if by_id.get(key, {}).get('inverse_id') == next((p.get('inverse_id') for p in properties if p['id'] == key), None)}
-                synchronize(self.c, note, row['note_id'], properties, old_links, values, self.uid,
+                synchronize(self.c, row['note_id'], properties, old_links, values, self.uid,
                             self.session, self.now, self.fail, scope=self.scope)
                 if values != old:
                     self.access(row['note_id'], True)
@@ -266,7 +266,7 @@ class DatabaseOperations:
         self.c.execute('INSERT INTO notes(id,user_id,title,body,blocks,parent_id,space_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?)',
                        (rid, self.uid if note['space_id'] else note['user_id'], title.strip(), '', '[]', nid, note['space_id'], self.now(), self.now()))
         self.c.execute('INSERT INTO database_records(note_id,database_id,properties) VALUES(?,?,?)', (rid, nid, json.dumps(values)))
-        synchronize(self.c, note, rid, properties, {}, values, self.uid, self.session, self.now, self.fail, scope=self.scope)
+        synchronize(self.c, rid, properties, {}, values, self.uid, self.session, self.now, self.fail, scope=self.scope)
         dependencies(self.c, note, properties, json.loads(database['views']), self.uid, self.session, self.now, self.fail, scope=self.scope)
         return {'id': rid}
 
@@ -290,7 +290,7 @@ class DatabaseOperations:
             values = self.scope.merge_values(properties, old, values, note['id'])
         validate_values(values, properties, self.fail)
         validate_links(self.c, note, properties, values, self.uid, self.fail, scope=self.scope, old=old)
-        synchronize(self.c, note, rid, properties, old, values, self.uid, self.session, self.now, self.fail, scope=self.scope)
+        synchronize(self.c, rid, properties, old, values, self.uid, self.session, self.now, self.fail, scope=self.scope)
         self.c.execute('UPDATE database_records SET properties=?,version=version+1 WHERE note_id=?', (json.dumps(values), rid))
         self.c.execute('UPDATE notes SET updated=? WHERE id=?', (self.now(), rid))
         dependencies(self.c, note, properties, json.loads(database['views']), self.uid, self.session, self.now, self.fail, scope=self.scope)

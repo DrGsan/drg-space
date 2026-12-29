@@ -166,7 +166,7 @@ def restore(c, iid, uid, version, project_version, stamp, peer_id=''):
     return tracker.serialize_issue(c, tracker.issue_row(c, iid), tracker.project_row(c, project['id']), stamp, detail=True, delete_scope=True)
 
 
-def deleted_issues(c, pid, uid, stamp, peer_id=''):
+def deleted_issues(c, pid, uid, *, peer_id=''):
     from app import tracker
     project = tracker.access(c, pid, uid, peer_id, required='editor')
     markers = records(c, pid); parents = _parents(c, pid); result = []

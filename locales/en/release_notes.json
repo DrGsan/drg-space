@@ -1,4 +1,6 @@
 {
+  "release5_11_1_rc_1Title": "Internal maintenance",
+  "release5_11_1_rc_1Change1": "Updated the internal handling of invitations, files, tasks and shared expenses. Existing links, access rules and saved data are unchanged.",
   "release5_11_0Title": "Offline notes on this device",
   "release5_11_0Change1": "Turn on Offline notes in Settings to save recent personal text notes in this browser or installed web app. Unlock the encrypted copy with a separate passphrase.",
   "release5_11_0Change2": "Read, edit and create drafts without a connection. Changes sync after reconnection. Compare conflicting versions before deciding which to keep.",

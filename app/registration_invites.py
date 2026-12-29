@@ -38,7 +38,7 @@ def pending_for(c, identity):
     return values
 
 
-def serialize(c, identity, value, stamp, public_url):
+def serialize(identity, value, public_url):
     # Keep the additive rc.1 response shape for clients already installed.
     # Only active invitations are retained or returned now.
     return dict(id=identity, url=public_url+'/invite/'+value['token'],
@@ -53,7 +53,7 @@ def own(c, uid, stamp, public_url):
     for row in c.execute('SELECT key,value FROM app_settings WHERE key LIKE ?', (PREFIX+'%',)):
         value=json.loads(row['value'])
         if value['creator']==uid:
-            values.append(serialize(c,row['key'][len(PREFIX):],value,stamp,public_url))
+            values.append(serialize(row['key'][len(PREFIX):],value,public_url))
     return sorted(values,key=lambda value:(value['created'],value['id']),reverse=True)
 
 
@@ -89,7 +89,7 @@ def consume(c, token, uid, stamp):
     c.execute('DELETE FROM app_settings WHERE key=?',(PREFIX+identity,))
 
 
-def revoke(c, identity, uid, stamp, fail):
+def revoke(c, identity, uid, fail):
     value=read(c,PREFIX+identity)
     pending=[(key,item) for key,item in pending_for(c,identity) if item['creator']==uid]
     if (value and value['creator']!=uid) or (not value and not pending):fail(404,message('invitationNotFound'))

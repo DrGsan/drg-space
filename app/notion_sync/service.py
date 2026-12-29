@@ -646,7 +646,7 @@ class SyncService:
             root=dict(c.execute('SELECT * FROM notion_roots WHERE id=?',(job['root_id'],)).fetchone())
         client=None
         try:
-            client=self.connections.client(root['connection_id'],request_check=lambda:self.check_job(root,job))
+            client=self.connections.client(root['connection_id'],request_check=lambda:self.check_job(job))
             if job['direction']=='scan':self.scan(root,client)
             elif job['direction']=='import':
                 self.apply(root,self.import_page(root,client,job['entity_id'],job['attempts']))
@@ -682,7 +682,7 @@ class SyncService:
             if value.get('asset_failures'):return
             c.execute('UPDATE notion_roots SET payload=?,updated=? WHERE id=?',(dump(value),int(self.clock()),root['id']))
 
-    def check_job(self,root,job):
+    def check_job(self,job):
         stamp=int(self.clock())
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')

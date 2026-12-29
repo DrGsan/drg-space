@@ -113,7 +113,7 @@ def validate_links(c,n,properties,values,uid,fail,*,scope=None,old=None):
             expected=p['database_id'] if p['type']=='relation' else n['id']
             if not row or row[0]!=expected or target['space_id']!=n['space_id']:fail(422,localized_message('theLinkMustPointToARecordIn'))
 
-def synchronize(c,n,rid,properties,old,new,uid,session,now,fail,*,scope=None):
+def synchronize(c,rid,properties,old,new,uid,session,now,fail,*,scope=None):
     from app.modules.notion import require_role
     for p in properties:
         if p['type']!='relation' or not p.get('inverse_id'):continue

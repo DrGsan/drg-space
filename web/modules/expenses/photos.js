@@ -3,7 +3,7 @@ import {$,esc} from '../../core/ui.js';
 import {modal} from '../../core/modal.js';
 import './photos.css';
 const base=(event,token)=>token?'/api/shared-expenses/'+encodeURIComponent(token):'/api/expenses/'+event.id;
-export function expensePhotos(event,editable=false,token=null){
+export function expensePhotos(event,token=null){
  if(!event.photos?.length)return '';
  const path=base(event,token);
  return `<section class="expense-photos"><button type="button" class="expense-photo-stack" data-open-expense-photos aria-label="${tHtml('expenses:openGallery',{count:event.photos.length})}">${event.photos.slice(0,3).map((id,index)=>`<span class="expense-photo-cover" data-cover-index="${index}" style="--photo-position:${index};--photo-count:${Math.min(event.photos.length,3)}"><img src="${path}/photos/${id}?preview=true" alt="" loading="lazy" width="200" height="170"></span>`).join('')}</button><div class="expense-photo-actions"><button type="button" class="text-link" data-open-expense-photos>${tHtml('expenses:openGallery',{count:event.photos.length})}</button><a class="text-link" href="${path}/photos.zip" download>${tHtml('expenses:downloadAllPhotos')}</a></div></section>`;

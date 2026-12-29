@@ -200,7 +200,7 @@ def router(backend,worker,revoked):
         if request.headers['x-csrf-token']!=expected:fail(403,'Bad CSRF')
     guards=lambda module:auth
     protection=SimpleNamespace(check=lambda request:None,rate=lambda *args,**kwargs:None)
-    return create_realtime_router(backend.connection,auth,guards,SimpleNamespace(check_csrf=csrf),
+    return create_realtime_router(backend.connection,guards,SimpleNamespace(check_csrf=csrf),
                                   protection,worker.gate,lambda:int(time.time()),fail,'http://testserver',coordinator=worker)
 
 

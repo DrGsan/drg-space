@@ -62,7 +62,7 @@ class Friends(AdminProof):
     confirm_removals:StrictBool=False
 
 
-def create_admin_router(db,owner,fail,check_password,hash_password,protection,now,tokens,data_dir,cipher,totp_key,gate,admin_access):
+def create_admin_router(db,owner,fail,hash_password,protection,now,tokens,data_dir,cipher,totp_key,gate,admin_access):
     router=Router();backups=Backups(db,data_dir,cipher,totp_key,now);heavy=asyncio.Lock()
     router.backups=backups;avatars=media_store(db,data_dir);avatar_lock=asyncio.Semaphore(2)
     def proof(request,password):

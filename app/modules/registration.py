@@ -34,7 +34,7 @@ class Reset(ResetTicket):
         validate_password_choice(self.password,self.require_2fa)
         return self
 
-def create_registration_router(db,session,owner,tokens,protection,check_password,hash_password,cipher,now,fail,public_url,admin_access):
+def create_registration_router(db,session,tokens,protection,hash_password,cipher,now,fail,public_url,admin_access):
     r=Router()
     def proof(request,password):
         return admin_access.proof(request,password)

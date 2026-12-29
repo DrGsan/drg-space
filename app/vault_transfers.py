@@ -105,7 +105,7 @@ def register(r, service, Transfer):
                 uid = s['user_id']
                 target = service.objects(uid, value)
                 if section=='files':
-                    all_items = {x['id']:dict(x) for x in file_module_rows(c, c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL', (uid,)), uid) if not attachment_room(x['id'])}
+                    all_items = {x['id']:dict(x) for x in file_module_rows(c, c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL', (uid,))) if not attachment_room(x['id'])}
                     selected = branch(all_items, data.id)
                     if any(row['parent_id'] in selected for row in c.execute('SELECT parent_id FROM files WHERE user_id=? AND deleted IS NOT NULL',(uid,))):
                         fail(409,localized_message('thereAreElementsInTheTrashWithinThis'))

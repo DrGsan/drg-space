@@ -106,7 +106,7 @@ def store_attachment(c, issue, uid, peer_id, name, mime, size, object_id, stamp)
     return {'id': fid, 'name': name, 'mime': mime, 'size': size, 'created': stamp}
 
 
-def create_tracker_router(db, ready, now, fail, rate, data_dir):
+def create_tracker_router(db, ready, now, rate, data_dir):
     router = Router(); objects = file_store(db, data_dir, namespace='tracker-attachments'); uploads = asyncio.Semaphore(2)
 
     def session(request, mutation=False):
@@ -160,7 +160,7 @@ def create_tracker_router(db, ready, now, fail, rate, data_dir):
             c.execute('BEGIN IMMEDIATE')
             domain.access(c, pid, uid, required='editor')
             purge(c, now(), project_id=pid)
-            return deleted_issues(c, pid, uid, now())
+            return deleted_issues(c, pid, uid)
 
     @router.delete('/api/tracker/issues/{iid}')
     def delete_issue(iid: str, data: IssueDelete, request: Request):

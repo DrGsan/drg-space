@@ -53,7 +53,7 @@ def test_federated_attachment_delivery_and_access(peers):
     assert upload(sender,recipient,b'wrong',mid=mid).status_code in (403,409)
     with sender.db.connection() as conn:
         rows = conn.execute('SELECT * FROM files').fetchall()
-        assert len(rows)==1 and file_module_rows(conn,rows,sender.uid)==[]
+        assert len(rows)==1 and file_module_rows(conn,rows)==[]
     assert recipient.client.get(file_path(sender,mid)).status_code==404
     assert deliver(sender,recipient,payload).status_code==200
     assert deliver(sender,recipient,payload).status_code==200
@@ -121,7 +121,7 @@ def test_ten_attachments_share_one_queued_message_and_one_delivery(peers,monkeyp
     assert sender.client.delete(endpoint(recipient)+'/attachments/'+mid).status_code==200
     with sender.db.connection() as conn:
         rows = conn.execute('SELECT * FROM files').fetchall()
-        assert len(rows)==10 and file_module_rows(conn,rows,sender.uid)==[]
+        assert len(rows)==10 and file_module_rows(conn,rows)==[]
     assert sender.client.post(endpoint(recipient)+'/queue',json=payload).status_code==403
     assert deliver(sender,recipient,payload | {'attachments':payload['attachments'][::-1]}).status_code==409
     assert recipient.client.get(endpoint(sender)).json['items']==[]

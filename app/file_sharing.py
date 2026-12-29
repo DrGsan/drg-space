@@ -62,7 +62,7 @@ def consume(c,tokens,share,key,grant,stamp):
 
 def context(c,uid,stamp):
     from app.file_scopes import file_module_rows
-    rows=[dict(r) for r in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL ORDER BY id',(uid,)),uid)]
+    rows=[dict(r) for r in file_module_rows(c,c.execute('SELECT * FROM files WHERE user_id=? AND deleted IS NULL ORDER BY id',(uid,)))]
     files={r['id']:r for r in rows}
     shares=[dict(r) for r in c.execute('SELECT s.token,s.file_id,s.expires FROM file_shares s JOIN files f ON f.id=s.file_id WHERE f.user_id=? AND s.revoked=0 AND (s.expires IS NULL OR s.expires>?) ORDER BY s.token',(uid,stamp)) if r['file_id'] in files]
     schedules=list_schedules(c,uid)

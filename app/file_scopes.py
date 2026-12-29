@@ -105,7 +105,8 @@ def is_note_attachment(c, row):
     return False
 
 
-def file_module_rows(c, rows, uid=None, *, subtree_root=None):
+def file_module_rows(c, rows, *, subtree_root=None):
+    """Filter service files from rows already scoped by the caller to an owner or share."""
     rows = list(rows)
     if not rows:
         return []

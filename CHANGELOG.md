@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.1-rc.1] — 2026-12-29 — Internal maintenance
+
+- Updated the internal handling of invitations, files, tasks and shared expenses. Existing links, access rules and saved data are unchanged.
+
 ## [5.11.0] — 2026-12-29 — Offline notes on this device
 
 - Turn on Offline notes in Settings to save recent personal text notes in this browser or installed web app. Unlock the encrypted copy with a separate passphrase.

@@ -44,7 +44,7 @@ def test_branch_recovery_is_atomic_and_preserves_numbers_states_history_and_coun
         for item in (parent,child,leaf):
             with pytest.raises(HTTPError) as denied:tracker.issue_row(c,item['id'])
             assert denied.value.status_code==404
-        deleted=issues.deleted_issues(c,p['id'],UID,202)
+        deleted=issues.deleted_issues(c,p['id'],UID)
         assert len(deleted['items'])==1 and deleted['items'][0]['count']==3
         tracker.validate_archive(c,lambda:pytest.fail('Invalid recovery state'))
         restored=restore(c,parent,203)
@@ -87,7 +87,7 @@ def test_independent_child_batch_pauses_until_parent_restored_without_reset_or_r
         p,parent,child,leaf=setup(c)
         remove(c,child,200);original=issues.pending(c,child['id'])
         remove(c,parent,200+86400)
-        assert len(issues.deleted_issues(c,p['id'],UID,200+86400)['items'])==1
+        assert len(issues.deleted_issues(c,p['id'],UID)['items'])==1
         assert issues.pending(c,child['id'])['paused_at']==200+86400
         with pytest.raises(HTTPError):restore(c,child,200+2*86400)
         project=tracker.project_row(c,p['id']);projects.schedule(c,p['id'],UID,project['version'],p['name'],200+2*86400)
