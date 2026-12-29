@@ -16,7 +16,7 @@ import {seasonalGreetingTheme,nextSeasonalDateCheck} from '../../core/seasonal-c
 import {getSeasonalPreview} from '../../core/seasonal.js';
 let disposeActive,flushActive;
 export const dashboardController={destroy(){disposeActive?.();disposeActive=null;flushActive=null;},flush(){return flushActive?.()??Promise.resolve(true);}};
-export function mountDashboard(host,ctx,{initialLayout}={}){
+export function mountDashboard(host,ctx,{initialLayout,preparedTasks=false}={}){
   // Animate the existing Home dialogs without changing their forms or actions.
   const openModal=ctx.modal;
   ctx={...ctx,modal:html=>openModal(html,{motion:true})};
@@ -135,6 +135,8 @@ export function mountDashboard(host,ctx,{initialLayout}={}){
   };
   const renderWidgets=()=>{
     if(disposed||!host.isConnected||!layout)return;
+    const reuseTasks=preparedTasks;
+    preparedTasks=false;
     disposeWidgets();const grid=$('#widget-grid',host);grid.innerHTML='';
     for(const instance of layout.instances){
       const spec=widgetRegistry.get(instance.module_id);
@@ -178,7 +180,14 @@ export function mountDashboard(host,ctx,{initialLayout}={}){
         }
         const firstRequests=[];let mounting=true;
         const widgetAPI=(...args)=>{const result=ctx.api(...args);if(mounting)firstRequests.push(result);return result;};
-        const widgetReminders=(...args)=>{const result=loadReminders(...args);if(mounting)firstRequests.push(result);return result;};
+        const widgetReminders=(afterChange=false)=>{
+          // The first Home render has already awaited the workspace task list.
+          // Re-entry, polling, writes and subsequent layout changes need fresh data.
+          if(mounting&&reuseTasks&&!afterChange)return Promise.resolve(ctx.state.tasks);
+          const result=loadReminders(afterChange);
+          if(mounting)firstRequests.push(result);
+          return result;
+        };
         try{
           const result=spec.mount($('[data-widget-body]',section),{...ctx,api:widgetAPI,instance,configure,refresh:renderWidgets,loadReminders:widgetReminders,onRemindersChanged});
           if(result?.then)firstRequests.push(result);

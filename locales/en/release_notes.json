@@ -1,4 +1,6 @@
 {
+  "release5_11_3Title": "Reminder loading",
+  "release5_11_3Change1": "Load reminder lists and their items with fewer database queries. The home screen also reuses reminders retrieved during startup.",
   "release5_11_2Title": "Consistent lists and family chat permissions",
   "release5_11_2Change1": "Account, member and team lists use the same page boundaries after filtering. Family chat reactions and sending permissions follow the same group grants.",
   "release5_11_1Title": "Internal maintenance",

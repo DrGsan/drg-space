@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.3] — 2026-12-29 — Reminder loading
+
+- Load reminder lists and their items with fewer database queries. The home screen also reuses reminders retrieved during startup.
+
 ## [5.11.2] — 2026-12-29 — Consistent lists and family chat permissions
 
 - Account, member and team lists use the same page boundaries after filtering. Family chat reactions and sending permissions follow the same group grants.

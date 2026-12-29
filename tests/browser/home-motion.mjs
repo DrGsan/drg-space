@@ -47,7 +47,7 @@ try{
    await page.screenshot({path:`${out}/${phase}-${engine.name()}-${width}-home.png`});
    await page.waitForLoadState('networkidle');
    const dataRequests=()=>requests.filter(p=>['/api/tasks','/api/task-lists','/api/dashboard/layout','/api/notes'].includes(p));
-   const requestCount=dataRequests().length;await page.locator('[data-next-month]').click();await page.waitForTimeout(450);await page.locator('[data-prev-month]').click();await page.waitForTimeout(450);expect(dataRequests().length).toBe(requestCount);
+   const requestCount=dataRequests().length;await page.locator('[data-shift="1"]').click();await page.waitForTimeout(450);await page.locator('[data-shift="-1"]').click();await page.waitForTimeout(450);expect(dataRequests().length).toBe(requestCount);
    await page.locator('#customize-dashboard').focus();
    const modalFrames=await page.evaluate(async()=>{document.querySelector('#customize-dashboard').click();const samples=[];for(let i=0;i<35;i++){const panel=document.querySelector('.modal');if(panel){const c=getComputedStyle(panel);samples.push({opacity:Number(c.opacity),transform:c.transform});}await new Promise(requestAnimationFrame);}return samples;});
    await expect(page.locator('[data-widget-type]')).toBeVisible();

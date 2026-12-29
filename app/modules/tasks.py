@@ -2,6 +2,7 @@
 from app.i18n import message as localized_message
 from app.i18n import text as localized_text, current_language, recipient_language
 import json
+from itertools import batched
 import re
 import secrets
 from datetime import date, datetime, timezone
@@ -10,7 +11,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from app.http import Router, Request
 from app.retention import device_timezone
-from app import task_order
+from app import task_order, task_list_deletion
+from app.app_settings import read_prefixed_json
 
 TASKS_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS task_lists(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,payload TEXT NOT NULL DEFAULT '{}',is_default INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL,updated INTEGER NOT NULL,version INTEGER NOT NULL DEFAULT 1);
@@ -152,10 +154,17 @@ def ensure_default_list(c, uid, stamp):
               (lid,uid,_dump(payload),1,stamp,stamp))
     return dict(c.execute('SELECT * FROM task_lists WHERE id=? AND owner_id=?',(lid,uid)).fetchone())
 
-def accessible_task_lists(c, uid, include_deleted=False):
-    from app.task_list_deletion import pending
+def _list_rows(c, uid, include_deleted):
     rows = c.execute('SELECT * FROM task_lists WHERE owner_id=? OR id IN (SELECT list_id FROM task_list_members WHERE user_id=?) ORDER BY is_default DESC,created,id',(uid,uid)).fetchall()
-    return [dict(row) for row in rows if _friend(c,row['owner_id'],uid) and (not pending(c,row['id']) or (include_deleted and row['owner_id']==uid))]
+    deleted = read_prefixed_json(c, task_list_deletion.PREFIX, (row['id'] for row in rows))
+    visible = [dict(row) for row in rows if _friend(c, row['owner_id'], uid)
+               and (not deleted.get(row['id']) or (include_deleted and row['owner_id'] == uid))]
+    return visible, deleted
+
+
+def accessible_task_lists(c, uid, include_deleted=False):
+    return _list_rows(c, uid, include_deleted)[0]
+
 
 def task_list_access(c, list_id, uid, fail, owner_only=False, allow_deleted=False):
     row = c.execute('SELECT * FROM task_lists WHERE id=?',(list_id,)).fetchone()
@@ -211,33 +220,76 @@ def task_snapshot(c, uid, stamp, include_shared=True, include_deleted=False):
     if not include_shared: lists = [item for item in lists if item['owner_id']==uid]
     for owner in sorted({uid,*[item['owner_id'] for item in lists]}): _prepare(c,owner,stamp)
     result = []
-    for item in lists:
-        order=task_order.positions(c,item['id'])
-        result.extend(serialize_task(dict(row),order.get(row['id'],0)) for row in c.execute('SELECT t.*,d.list_id,d.parent_id,d.payload,d.completed_at,d.version FROM tasks t JOIN task_details d ON d.task_id=t.id WHERE d.list_id=? ORDER BY t.created,t.id',(item['id'],)))
+    for batch in batched((item['id'] for item in lists), 200):
+        orders = read_prefixed_json(c, task_order.PREFIX, batch)
+        groups = {lid: [] for lid in batch}
+        marks = ','.join('?' for _ in batch)
+        rows = c.execute('SELECT t.*,d.list_id,d.parent_id,d.payload,d.completed_at,d.version '
+                         'FROM tasks t JOIN task_details d ON d.task_id=t.id '
+                         'WHERE d.list_id IN (' + marks + ') ORDER BY d.list_id,t.created,t.id', batch)
+        for row in rows:
+            lid = row['list_id']
+            position = orders.get(lid, {}).get(row['id'], 0)
+            groups[lid].append(serialize_task(dict(row), position))
+        # The default list comes first, then creation order, regardless of IDs.
+        for lid in batch:
+            result.extend(groups[lid])
     return result
 
+
+def _profiles(c, ids, stamp):
+    from app.notifications import actors
+    profiles = actors(c, dict.fromkeys(ids), stamp)
+    return {p['id']: p | {'display_name': p.get('display_name') or p['login']} for p in profiles}
+
+
 def _actor(c, uid, stamp):
-    from app.notifications import actor
-    item = actor(c,uid,stamp)
-    item['display_name'] = _owner_settings(c,uid).get('profile',{}).get('display_name') or item['login']
-    return item
+    return _profiles(c, [uid], stamp)[uid]
+
+
+def _serialize_lists(c, rows, uid, stamp, deleted):
+    from app.task_invitations import pending_for_lists
+    owners = {row['id']: row['owner_id'] for row in rows}
+    invitations = pending_for_lists(c, {lid: owner for lid, owner in owners.items() if owner == uid}, stamp)
+    members = {lid: [(owner, True)] for lid, owner in owners.items()}
+    for batch in batched(owners, 200):
+        marks = ','.join('?' for _ in batch)
+        for lid, member in c.execute('SELECT list_id,user_id FROM task_list_members WHERE list_id IN (' +
+                                     marks + ') ORDER BY list_id,created,user_id', batch):
+            if member == owners[lid]: continue
+            active = _friend(c, owners[lid], member)
+            if active or owners[lid] == uid:
+                members[lid].append((member, active))
+    ids = [member for group in members.values() for member, _ in group]
+    ids.extend(item['recipient_id'] for items in invitations.values() for item in items)
+    profiles = _profiles(c, ids, stamp)
+    result = []
+    for row in rows:
+        lid = row['id']
+        owned = owners[lid] == uid
+        people = [profiles[member] | {'owner': member == owners[lid], 'active': active}
+                  for member, active in members[lid]]
+        result.append({k: row[k] for k in ('id','owner_id','created','updated','version')} |
+                      ListPayload.model_validate(json.loads(row['payload'])).model_dump() | {
+                          'is_default': bool(row['is_default']) and owned, 'members': people, 'owner': owned,
+                          'can_manage': owned and not deleted.get(lid), 'shared': len(people) > 1,
+                          'deletion': deleted.get(lid),
+                          'invitations': [item | {'recipient': profiles[item['recipient_id']]}
+                                          for item in invitations.get(lid, [])]})
+    return result
+
 
 def serialize_list(c, row, uid, stamp):
-    from app.task_invitations import pending
-    from app.task_list_deletion import pending as deletion
-    members = [_actor(c,row['owner_id'],stamp) | {'owner':True,'active':True}]
-    for member in c.execute('SELECT user_id FROM task_list_members WHERE list_id=? AND user_id!=? ORDER BY created,user_id',(row['id'],row['owner_id'])):
-        active = _friend(c,row['owner_id'],member[0])
-        if active or row['owner_id']==uid: members.append(_actor(c,member[0],stamp) | {'owner':False,'active':active})
-    return {key:row[key] for key in ('id','owner_id','created','updated','version')} | ListPayload.model_validate(json.loads(row['payload'])).model_dump() | {
-        'is_default':bool(row['is_default']) and row['owner_id']==uid,'members':members,'owner':row['owner_id']==uid,'can_manage':row['owner_id']==uid and not deletion(c,row['id']),'shared':len(members)>1,'deletion':deletion(c,row['id']),
-        'invitations':[item | {'recipient':_actor(c,item['recipient_id'],stamp)} for item in pending(c,row['id'],stamp)] if row['owner_id']==uid else []}
+    deleted = read_prefixed_json(c, task_list_deletion.PREFIX, [row['id']])
+    return _serialize_lists(c, [row], uid, stamp, deleted)[0]
+
 
 def task_list_snapshot(c, uid, stamp):
-    from app.task_list_deletion import purge
-    purge(c,stamp)
-    ensure_default_list(c,uid,stamp)
-    return [serialize_list(c,item,uid,stamp) for item in accessible_task_lists(c,uid,include_deleted=True)]
+    task_list_deletion.purge(c, stamp)
+    ensure_default_list(c, uid, stamp)
+    rows, deleted = _list_rows(c, uid, include_deleted=True)
+    return _serialize_lists(c, rows, uid, stamp, deleted)
+
 
 def _tree(c, list_id):
     return {row['task_id']:row['parent_id'] for row in c.execute('SELECT task_id,parent_id FROM task_details WHERE list_id=?',(list_id,))}

@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.11.3
+
+Update the application and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep the existing volumes and encryption keys. No schema migration, settings changes, Media upgrade or user action is required.
+
 ## 5.11.2
 
 Update the application and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep the existing volumes and encryption keys. No schema migration or Media update is required. Group grants use lists of IDs. A malformed list grants no access to the affected operation.

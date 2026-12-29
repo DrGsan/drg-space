@@ -445,7 +445,7 @@ async function readWorkspace(controller) {
     }
     // The dashboard mounts its saved layout and refreshes it independently.
     signal.throwIfAborted();
-    await renderWorkspace({chatList:!openRequestedChat});
+    await renderWorkspace({chatList:!openRequestedChat,preparedTasks:initial&&keys.includes('tasks')});
   } catch (e) {
     if(signal.aborted)return;
     controller.abort();
@@ -495,7 +495,7 @@ async function prepareNotes(){
     return false;
   }
 }
-function renderWorkspaceNow({remember=true,chatList=true}={}) {
+function renderWorkspaceNow({remember=true,chatList=true,preparedTasks=false}={}) {
   root.querySelector('#auth-form')?.dispatchEvent(new Event('drg-auth-close'));
   const previousMobileTabs=captureMobileTabs(root);
   const previousNavigation=root.querySelector('.sidebar nav');
@@ -550,7 +550,7 @@ function renderWorkspaceNow({remember=true,chatList=true}={}) {
     button.onclick=()=>navigateWorkspace(button.dataset.view);
   });
   if (state.view === "files") mountFiles($("#view-content"),context());
-  if (state.view === "home") dashboard();
+  if (state.view === "home") dashboard(preparedTasks);
   if (state.view === "notes") withCollections(['notes','social'],notesView);
   if (state.view === "tasks") withCollections(['tasks'],tasksView);
   if (state.view === "tracker") mountTracker($("#view-content"),context());
@@ -641,9 +641,9 @@ function context() {
     },
   };
 }
-function dashboard() {
+function dashboard(preparedTasks) {
   const initialLayout=state.me.dashboardReady;delete state.me.dashboardReady;
-  mountDashboard($("#view-content"), context(), {initialLayout});
+  mountDashboard($("#view-content"), context(), {initialLayout,preparedTasks});
 }
 function notesView() {
   mountNotes($("#view-content"), context());

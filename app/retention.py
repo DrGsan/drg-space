@@ -18,7 +18,7 @@ def purge_tasks(c, uid, settings, stamp):
     completed = settings.get('_task_completed_at', {})
     if not isinstance(completed,dict):completed={}
     kept = {}
-    rows=c.execute('SELECT t.id,t.day,d.completed_at,l.payload FROM tasks t JOIN task_details d ON d.task_id=t.id JOIN task_lists l ON l.id=d.list_id WHERE t.user_id=? AND t.done=1',(uid,)).fetchall()
+    rows=c.execute('SELECT t.id,d.list_id,d.completed_at,l.payload FROM tasks t JOIN task_details d ON d.task_id=t.id JOIN task_lists l ON l.id=d.list_id WHERE t.user_id=? AND t.done=1',(uid,)).fetchall()
     for task in rows:
         at = task['completed_at']
         if at is None:at=completed.get(task['id'])
@@ -29,9 +29,12 @@ def purge_tasks(c, uid, settings, stamp):
             at=stamp
             c.execute('UPDATE task_details SET completed_at=?,version=version+1 WHERE task_id=?',(at,task['id']))
         kept[task['id']]=at
-    from app.task_list_deletion import pending
-    paused={row[0] for item in c.execute('SELECT id FROM task_lists WHERE owner_id=?',(uid,)) if pending(c,item[0]) for row in c.execute('SELECT task_id FROM task_details WHERE list_id=?',(item[0],))}
-    expired={task['id'] for task in rows if task['id'] not in paused and not ListPayload.model_validate(json.loads(task['payload'])).retain_completed and kept[task['id']]<=stamp-86400}
+    from app.app_settings import read_prefixed_json
+    from app.task_list_deletion import PREFIX
+    due = [task for task in rows if kept[task['id']] <= stamp-86400]
+    paused = read_prefixed_json(c, PREFIX, (task['list_id'] for task in due))
+    expired = {task['id'] for task in due if not paused.get(task['list_id'])
+               and not ListPayload.model_validate(json.loads(task['payload'])).retain_completed}
     if expired:
         tree={row['task_id']:row['parent_id'] for row in c.execute('SELECT d.task_id,d.parent_id FROM task_details d JOIN tasks t ON t.id=d.task_id WHERE t.user_id=?',(uid,))}
         # An expired parent waits for every descendant. Retained or unfinished

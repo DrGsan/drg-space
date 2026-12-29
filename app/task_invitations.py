@@ -1,6 +1,7 @@
 """Pending reminder invitations in the existing encrypted service store."""
 import json
 import secrets
+from itertools import batched
 
 PREFIX = 'task-invitation:'
 LIFETIME = 7 * 86400
@@ -15,15 +16,27 @@ def pattern(list_id):
 
 
 def pending(c, list_id, stamp):
-    from app.modules.tasks import _friend
-    result = []
     owner = c.execute('SELECT owner_id FROM task_lists WHERE id=?', (list_id,)).fetchone()
-    if not owner:
-        return result
-    for row in c.execute("SELECT key,value FROM app_settings WHERE key LIKE ? ESCAPE '!'", (pattern(list_id),)):
-        item = json.loads(row['value'])
-        if item['list_id'] == list_id and item['expires'] > stamp and item['sender_id'] == owner[0] and _friend(c, owner[0], item['recipient_id']):
-            result.append(item)
+    if not owner: return []
+    return pending_for_lists(c, {list_id: owner[0]}, stamp)[list_id]
+
+
+def pending_for_lists(c, owners, stamp):
+    """Only load invitations for lists the caller can manage."""
+    from app.modules.tasks import _friend
+    result = {lid: [] for lid in owners}
+    for batch in batched(owners, 64):
+        condition = ' OR '.join("key LIKE ? ESCAPE '!'" for _ in batch)
+        patterns = tuple(pattern(lid) for lid in batch)
+        # Reject unrelated settings once, before evaluating the per-list patterns.
+        query = 'SELECT key,value FROM app_settings WHERE key LIKE ? AND (' + condition + ')'
+        for row in c.execute(query, (PREFIX + '%', *patterns)):
+            lid = row['key'][len(PREFIX):].partition(':')[0]
+            if lid not in batch: continue
+            item = json.loads(row['value'])
+            if (item['list_id'] == lid and item['expires'] > stamp and item['sender_id'] == owners[lid]
+                    and _friend(c, owners[lid], item['recipient_id'])):
+                result[lid].append(item)
     return result
 
 
