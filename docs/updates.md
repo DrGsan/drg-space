@@ -1,6 +1,6 @@
 # Updating DrG Space
 
-## 5.11.0-rc.1
+## 5.11.0
 
 Update the app, web assets and service worker together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Preserve volumes and encryption keys. No new environment variable, schema migration or Media update is required. Serve the site over HTTPS. Allow the same-origin service worker, content-addressed assets and authenticated `/api/offline/` endpoints. Do not enable proxy caching for private responses.
 
