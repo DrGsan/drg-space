@@ -48,7 +48,28 @@ for(const language of Object.keys(JSON.parse(await readFile('locales/languages.j
 }
 const pushMessages={};
 for(const language of Object.keys(JSON.parse(await readFile('locales/languages.json','utf8')).languages))pushMessages[language]=JSON.parse(await readFile(`locales/${language}/push.json`,'utf8'));
-await build({entryPoints:['web/public/push-sw.js'],bundle:true,minify:true,format:'iife',outfile:'app/static/push-sw.js',target:['es2022'],define:{DRG_PUSH_MESSAGES:JSON.stringify(pushMessages)}});
-await writeFile('app/static/asset-manifest.json',JSON.stringify({aliases,immutable:[...new Set(immutable)].sort()}));
+
+// Keep the entire anonymous offline editor in one immutable file. A single
+// Cache.put commits its markup, module and stylesheet together. No app chunks,
+// runtime HTML or authenticated responses are needed on a cold offline start.
+const shell=await build({
+  entryPoints:['web/offline.js','web/offline.css'],outdir:'offline',write:false,
+  bundle:true,format:'esm',minify:true,charset:'utf8',target:['es2022'],metafile:true,
+  define:{'process.env.NODE_ENV':'"production"'},
+});
+if(shell.outputFiles.length!==2||Object.values(shell.metafile.outputs).some(output=>output.imports.length))
+  throw new Error('The offline editor must be self-contained.');
+const content=ext=>shell.outputFiles.find(file=>file.path.endsWith(ext)).text;
+const script=content('.js'),style=content('.css');
+if(/<\/script/i.test(script)||/<\/style/i.test(style))throw new Error('Unsafe offline markup.');
+const document=(await readFile('web/offline.html','utf8'))
+  .replace('<!--offline-style-->',()=>style).replace('<!--offline-script-->',()=>script);
+const digest=(bytes,encoding='base64')=>createHash('sha256').update(bytes).digest(encoding);
+const sha256=digest(document,'hex'),name=`offline-${sha256}.html`;
+const offline={name,sha256,policy:`default-src 'none'; script-src 'sha256-${digest(script)}'; style-src 'sha256-${digest(style)}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`};
+await writeFile('app/static/assets/'+name,document);
+immutable.push(name);
+await build({entryPoints:['web/public/push-sw.js'],bundle:true,minify:true,format:'iife',outfile:'app/static/push-sw.js',target:['es2022'],define:{DRG_PUSH_MESSAGES:JSON.stringify(pushMessages),DRG_OFFLINE_SHELL:JSON.stringify(offline)}});
+await writeFile('app/static/asset-manifest.json',JSON.stringify({aliases,immutable:[...new Set(immutable)].sort(),offline}));
 if(process.env.DRG_BUILD_METAFILE)await writeFile(process.env.DRG_BUILD_METAFILE,JSON.stringify(result.metafile));
 console.log('Built content-addressed assets; editor, emoji and diagrams load on demand.');

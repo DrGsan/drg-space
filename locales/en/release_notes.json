@@ -1,4 +1,7 @@
 {
+  "release5_11_0Title": "Offline notes on this device",
+  "release5_11_0Change1": "Turn on Offline notes in Settings to save recent personal text notes in this browser or installed web app. Unlock the encrypted copy with a separate passphrase.",
+  "release5_11_0Change2": "Read, edit and create drafts without a connection. Changes sync after reconnection. Compare conflicting versions before deciding which to keep.",
   "release5_10_0Title": "Choose a view on a blank page",
   "release5_10_0Change1": "Start a database with a table, board, list, timeline, calendar or gallery. Templates and import are also available on a blank private page.",
   "release5_10_0Change2": "Choose the first view when adding a database from the tools or slash menu. Existing databases and their saved views are unchanged.",

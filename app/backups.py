@@ -17,6 +17,7 @@ from app.passwords import clear_enrollment
 from app.data_crypto import DataCipher,media_store,StorageError
 from app.database import SCHEMA_HASH
 from app.storage_reconciliation import MISSING_KEY
+from app.offline_devices import PREFIX as OFFLINE_PREFIX
 
 MAGIC=b'DRG-BACKUP-01\x00'
 from app.archive_stream import ArchiveWriter,open_archive,MAX_ARCHIVE
@@ -117,6 +118,7 @@ class Backups:
             for table in ('guest_call_links','guest_call_participants','guest_call_rooms'):
                 target.execute('DELETE FROM '+table)
             target.execute('DELETE FROM app_settings WHERE key LIKE ?',('livekit:room:%',))
+            target.execute('DELETE FROM app_settings WHERE key LIKE ?', (OFFLINE_PREFIX + '%',))
             for table in ('federation_upload_chunks','federation_uploads','federation_challenges','federation_replay','federation_events','federation_revocations'):
                 target.execute('DELETE FROM '+table)
             target.execute('DELETE FROM federation_messages WHERE delivered=0')
@@ -499,6 +501,7 @@ class Backups:
                 # referencing a session that cannot exist in the restored database.
                 target.execute('DELETE FROM app_settings WHERE key IN (?,?)', ('security:service-mode','security:alert-state'))
                 target.execute('DELETE FROM app_settings WHERE key LIKE ?',('livekit:room:%',))
+                target.execute('DELETE FROM app_settings WHERE key LIKE ?', (OFFLINE_PREFIX + '%',))
                 from app.federation.archive import reset_after_restore
                 reset_after_restore(target,self.now())
                 from app.retention import purge_service_records,purge_tasks

@@ -70,6 +70,8 @@ def destroy(c,uid,stamp,fail):
     clear_passkeys(c,uid)
     from app.import_receipts import clear as clear_import_receipts
     clear_import_receipts(c,uid)
+    from app.offline_devices import clear_owner
+    clear_owner(c,uid)
     c.execute('DELETE FROM invites WHERE login=?',(user['login'],))
     c.execute('DELETE FROM notes WHERE user_id=?',(uid,))
     c.execute('DELETE FROM tasks WHERE user_id=?',(uid,))

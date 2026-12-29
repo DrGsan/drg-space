@@ -79,7 +79,8 @@ export function createPushClient({api, env = globalThis}) {
     let registration = await findRegistration();
     if (config.configured && support.supported && env.Notification.permission !== 'denied')
       registration = await prepare();
-    const subscription = await registration?.pushManager.getSubscription();
+    const subscription = env.Notification?.permission === 'granted'
+      ? await registration?.pushManager?.getSubscription() : null;
     preparedRegistration=registration;knownSubscription=subscription;
     const saved = subscription ? await api('/push/status', 'POST', {endpoint: subscription.endpoint,language:locale().split('-')[0]}) : null;
     return {
@@ -138,6 +139,9 @@ export function createPushClient({api, env = globalThis}) {
   async function logout() {
     config = null;
     knownSubscription=null;preparedRegistration=null;
+    // The shared worker can exist solely for offline notes. A background
+    // PushManager lookup before permission can block WebKit's event loop.
+    if (env.Notification?.permission !== 'granted') return;
     // The logout API also revokes session-bound endpoints. Browser cleanup is
     // best effort, and a disconnected push service must not prevent logout.
     try {
@@ -161,6 +165,7 @@ export function createPushClient({api, env = globalThis}) {
     try { await (await findRegistration())?.update(); } catch {}
   }
   async function syncLanguage() {
+    if (env.Notification?.permission !== 'granted') return;
     const registration=await findRegistration();
     const subscription=await registration?.pushManager.getSubscription();
     if(subscription)await api('/push/status','POST',{endpoint:subscription.endpoint,language:locale().split('-')[0]});

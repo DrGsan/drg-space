@@ -59,6 +59,18 @@ test('reading preferences never asks permission and does not bind a different ac
   assert.equal(calls.some(call=>Array.isArray(call)&&call[0]==='/push/subscriptions'&&call[1]==='POST'),false);
 });
 
+test('an offline-only worker does not need a PushManager lookup on startup or logout',async()=>{
+  for(const permission of ['default','denied']){
+    const {client,registration}=browser({permission});
+    let queries=0;
+    registration.pushManager.getSubscription=async()=>{queries++;return null;};
+    await client.syncLanguage();
+    await client.state();
+    await client.logout();
+    assert.equal(queries,0);
+  }
+});
+
 test('startup updates only our existing worker without permission or account binding',async()=>{
   const {client,calls,registration}=browser();
   registration.update=async()=>calls.push('update');
@@ -138,8 +150,12 @@ test('background pushes use absolute unread totals and never badge test or malfo
   }
 });
 
-test('worker shows bounded plain-text previews, ignores malicious redirects, and never caches private requests',async()=>{
-  const sw=worker();assert.equal(sw.listeners.fetch,undefined);
+test('worker shows bounded plain-text previews, ignores malicious redirects, and never intercepts private requests',async()=>{
+  const sw=worker();
+  for(const path of ['/api/me','/api/notes','/api/files/1','/share/private','/reset-password/token','/invite/abc','/page/abc/history','/page/123?token=x','/?invite=code','/assets/app.js']){
+    const request={url:'https://note.example'+path,method:'GET',mode:'navigate',destination:'document',headers:new Headers()};
+    sw.listeners.fetch({request,respondWith(){assert.fail('Intercepted '+path);}});
+  }
   await sw.event('push',{data:{json:()=>({title:'Secret sender',body:'Sensitive message',url:'https://evil.example'})}});
   assert.equal(sw.shown[0].title,'Secret sender');assert.equal(sw.shown[0].options.body,'Sensitive message');assert.equal(sw.shown[0].options.data.url,'/');
   await sw.event('push',{data:{json:()=>{throw new Error('invalid JSON');}}});assert.equal(sw.shown.length,2);

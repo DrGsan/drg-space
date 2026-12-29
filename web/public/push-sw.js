@@ -1,7 +1,107 @@
-// Deliberately no fetch handler or cache: private pages and API responses stay
-// in the application's authenticated network flow.
-self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+// A build pins a single anonymous, self-contained HTML file. Never cache a
+// navigation, URL supplied by a client, credential, API response or note.
+const shellCache = 'drg-offline-shell-v1';
+const shellURL = () => self.location.origin + '/assets/' + DRG_OFFLINE_SHELL.name;
+
+async function verifiedBytes(response) {
+  const bytes = await response.arrayBuffer();
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const digest = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+  if (digest !== DRG_OFFLINE_SHELL.sha256) throw new Error('Invalid offline package');
+  return bytes;
+}
+
+async function prepareShell(cache) {
+  const url = shellURL();
+  const previous = await cache.match(url);
+  if (previous && await verifiedBytes(previous).catch(() => null)) return;
+  const response = await fetch(url, {
+    mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
+    referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(30000),
+  });
+  if (response.status !== 200 || response.type !== 'basic' || response.redirected || response.url !== url ||
+      !response.headers.get('Content-Type')?.startsWith('text/html') ||
+      !response.headers.get('Cache-Control')?.includes('immutable'))
+    throw new Error('Offline package unavailable');
+  const bytes = await verifiedBytes(response);
+  // Construct a clean response so neither cookies, redirects nor a response
+  // URL from the network survive in storage. Commit only after verification.
+  await cache.put(url, new Response(bytes, {headers: {'Content-Type': 'text/html; charset=UTF-8'}}));
+}
+
+async function upgradeShell() {
+  // A push-only installation does not download the editor or create a cache.
+  if (!self.caches || !await caches.has(shellCache).catch(() => false)) return;
+  const cache = await caches.open(shellCache);
+  if (!(await cache.keys()).length) return;
+  // An incomplete update leaves the previous worker and its package intact.
+  await prepareShell(cache);
+}
+async function pruneShell(activeWindow) {
+  if (!await caches.has(shellCache)) return;
+  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+  if (windows.some(client => client.id !== activeWindow)) return;
+  const cache = await caches.open(shellCache);
+  if (!await cache.match(shellURL())) return;
+  for (const key of await cache.keys()) {
+    if (key.url !== shellURL()) await cache.delete(key);
+  }
+}
+self.addEventListener('install', event => event.waitUntil(upgradeShell().then(() => self.skipWaiting())));
+self.addEventListener('activate', event => event.waitUntil(Promise.all([
+  self.clients.claim(), pruneShell().catch(() => {}),
+])));
+
+let shellChange = Promise.resolve();
+function changeShell(event) {
+  const port = event.ports?.[0];
+  if (!port || event.source?.type !== 'window' || new URL(event.source.url).origin !== self.location.origin) return;
+  shellChange = shellChange.then(async () => {
+    if (event.data.type === 'drg-offline-disable') {
+      await caches.delete(shellCache);
+      if (await caches.has(shellCache)) throw new Error('Offline cache is busy');
+    } else {
+      const cache = await caches.open(shellCache);
+      await prepareShell(cache);
+      await pruneShell(event.source.id).catch(() => {});
+    }
+  }).then(() => port.postMessage({ok: true}), () => port.postMessage({ok: false}));
+  event.waitUntil(shellChange);
+}
+
+async function savedShell() {
+  const response = await caches.match(shellURL(), {cacheName: shellCache});
+  if (!response) return null;
+  return new Response(await verifiedBytes(response), {headers: {
+    'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store',
+    'Content-Security-Policy': DRG_OFFLINE_SHELL.policy, 'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  }});
+}
+
+async function navigate(request, explicit) {
+  if (explicit) return (await savedShell().catch(() => null)) || fetch(request);
+  // Only a failed network navigation can fall back. HTTP errors, including
+  // 401/403/423 and maintenance responses, are returned unchanged.
+  try { return await fetch(request); }
+  catch (error) {
+    const shell = await savedShell().catch(() => null);
+    if (!shell) throw error;
+    return shell;
+  }
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document' ||
+      request.headers.has('authorization') || request.headers.has('range')) return;
+  const url = new URL(request.url);
+  if (url.href !== self.location.origin + url.pathname) return;
+  const explicit = url.pathname === '/offline-notes';
+  if (explicit || url.pathname === '/' || /^\/page\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname))
+    event.respondWith(navigate(request, explicit));
+});
 
 function chatTarget(value) {
   try {
@@ -23,6 +123,7 @@ function readNotice(notice){
 }
 self.addEventListener('message',event=>{
   const data=event.data||{};
+  if(data.type==='drg-offline-enable'||data.type==='drg-offline-disable')return changeShell(event);
   if(data.type!=='drg-chat-reads'||typeof data.account_id!=='string'||!/^[a-f0-9]{32}$/.test(data.account_id))return;
   try{if(new URL(event.source.url).origin!==self.location.origin)return;}catch{return;}
   const reads=readWatermarks.get(data.account_id)||new Map();
