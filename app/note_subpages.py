@@ -34,6 +34,8 @@ def reconcile_links(c,page,blocks,session,stamp,fail):
         if not removing and (not child['deleted'] or not (child['trash_batch'] or '').startswith(prefix)):continue
         rows=c.execute('WITH RECURSIVE tree(id) AS (SELECT id FROM notes WHERE id=? UNION SELECT n.id FROM notes n JOIN tree t ON n.parent_id=t.id) SELECT n.* FROM notes n JOIN tree t ON t.id=n.id',(identity,)).fetchall()
         affected=[row for row in rows if not row['deleted']] if removing else [row for row in rows if row['trash_batch']==child['trash_batch']]
+        if affected and not page['space_id'] and page['user_id']!=session['user_id']:
+            fail(403,localized_message('onlyOwnerCanChangePersonalTree'))
         for row in affected:
             note_access(c,row['id'],session['user_id'],fail,True)
             require_role(c,row,session['user_id'],fail,session=session,now=lambda:stamp)
@@ -106,7 +108,7 @@ def register_subpages(router,db,ready,now,fail,owned,serialize,publication_updat
                     linked=owned(c,linked_id,session['user_id'])
                     if linked['space_id']!=parent['space_id']:fail(422,localized_message('theLinkMustPointToTheSameWorkspace'))
                 position=c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM notes WHERE parent_id=? AND deleted IS NULL',(nid,)).fetchone()[0]
-                c.execute('INSERT INTO notes(id,user_id,title,body,created,updated,blocks,parent_id,space_id,position) VALUES(?,?,?,?,?,?,?,?,?,?)',(identity,session['user_id'],data.title.strip(),data.body,stamp,stamp,json.dumps(data.blocks) if data.blocks is not None else None,nid,parent['space_id'],position))
+                c.execute('INSERT INTO notes(id,user_id,title,body,created,updated,blocks,parent_id,space_id,position) VALUES(?,?,?,?,?,?,?,?,?,?)',(identity,session['user_id'] if parent['space_id'] else parent['user_id'],data.title.strip(),data.body,stamp,stamp,json.dumps(data.blocks) if data.blocks is not None else None,nid,parent['space_id'],position))
                 c.note_access_index=None
                 created=owned(c,identity,session['user_id']);add=[created]
             if add:

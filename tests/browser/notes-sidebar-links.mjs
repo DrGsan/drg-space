@@ -73,7 +73,8 @@ async function scenario(page){
   await page.locator('#customize-sidebar').click();
   await page.locator('[data-up=private]').click();
   await page.locator('[data-visible=recent]').check();
-  await page.getByLabel('Добавить ярлык страницы').selectOption(privatePage.id);
+  await expect(page.locator('[data-visible=shared]')).toBeChecked();
+  await expect(page.locator('[data-section=private] + [data-section=shared]')).toBeVisible();
   await page.screenshot({path:'artifacts/notes-sidebar-customize.png',fullPage:true});
   await page.locator('[data-sidebar-done]').click();
   expect(await page.locator('[data-sidebar-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarSection))).toEqual(['private','shared','recent']);

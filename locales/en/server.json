@@ -1,4 +1,5 @@
 {
+  "onlyOwnerCanChangePersonalTree": "Only the owner can change the structure of personal pages.",
   "notesAiUnavailable": "The notes assistant is unavailable for this account.",
   "notesAiPageUnavailable": "This note is unavailable for the assistant.",
   "notesAiStale": "The note or proposal has changed. Reopen the assistant and generate a new preview.",

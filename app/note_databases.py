@@ -127,7 +127,7 @@ class DatabaseOperations:
             space_access(self.c, space_id, self.uid, self.fail)
         nid = secrets.token_urlsafe(12)
         self.c.execute('INSERT INTO notes(id,user_id,title,body,blocks,parent_id,space_id,icon,full_width,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                       (nid, self.uid, title.strip(), '', '[]', parent_id, space_id, '▦', 1, self.now(), self.now()))
+                       (nid, parent['user_id'] if parent_id and not space_id else self.uid, title.strip(), '', '[]', parent_id, space_id, '▦', 1, self.now(), self.now()))
         self.c.execute('INSERT INTO note_databases(note_id,properties,views) VALUES(?,?,?)',
                        (nid, json.dumps(DEFAULT_PROPERTIES), json.dumps(DEFAULT_VIEWS)))
         return {'id': nid}
@@ -188,7 +188,7 @@ class DatabaseOperations:
             self.fail(422, localized_message('databaseLimitIs2000Records'))
         rid = secrets.token_urlsafe(12)
         self.c.execute('INSERT INTO notes(id,user_id,title,body,blocks,parent_id,space_id,created,updated) VALUES(?,?,?,?,?,?,?,?,?)',
-                       (rid, self.uid, title.strip(), '', '[]', nid, note['space_id'], self.now(), self.now()))
+                       (rid, self.uid if note['space_id'] else note['user_id'], title.strip(), '', '[]', nid, note['space_id'], self.now(), self.now()))
         self.c.execute('INSERT INTO database_records(note_id,database_id,properties) VALUES(?,?,?)', (rid, nid, json.dumps(values)))
         synchronize(self.c, note, rid, properties, {}, values, self.uid, self.session, self.now, self.fail, scope=self.scope)
         dependencies(self.c, note, properties, json.loads(database['views']), self.uid, self.session, self.now, self.fail, scope=self.scope)

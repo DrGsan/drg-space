@@ -529,9 +529,13 @@ class FederationPrototype:
 
         @router.post('/api/federation/grants')
         def create_grant():
+            from app.notion_sync.access import readonly
+            from .notes import clear_descendant_grants, ensure_document, grant_ancestry
             uid = self.local_user()
             data, _ = self.body()
             self.fields(data, ('note_id', 'peer_id', 'actor_id', 'role'))
+            if not all(isinstance(value, str) for value in data.values()):
+                raise FederationError('invalid_fields')
             if data['role'] not in ('viewer', 'editor', 'none'):
                 raise FederationError('invalid_role')
             with self.state.transaction() as connection:
@@ -540,12 +544,19 @@ class FederationPrototype:
                 card = DeviceCard.model_validate_json(contact['card'])
                 with self.application(connection) as database:
                     page = self.authorized_note(database, data['note_id'], uid)
-                    from .notes import ensure_document
-                    if not database.execute('SELECT 1 FROM note_databases WHERE note_id=?',(page['id'],)).fetchone() and not database.execute('SELECT 1 FROM database_records WHERE note_id=?',(page['id'],)).fetchone():
-                        ensure_document(database,page,self.m.fail,int(time.time()))
-                old = connection.execute('SELECT revision FROM grants WHERE note_id=? AND peer_id=? AND actor_id=?',
-                                          (data['note_id'], data['peer_id'], data['actor_id'])).fetchone()
-                revision = old[0] + 1 if old else 1
+                    old = connection.execute('SELECT revision,owner_id FROM grants WHERE note_id=? AND peer_id=? AND actor_id=?',
+                                             (data['note_id'], data['peer_id'], data['actor_id'])).fetchone()
+                    if old and old['owner_id'] != uid:
+                        raise FederationError('resource_access_denied')
+                    if data['role'] != 'none':
+                        grant_ancestry(database, page['id'])
+                        if readonly(database, page):
+                            raise FederationError('resource_access_denied')
+                        if not database.execute('SELECT 1 FROM note_databases WHERE note_id=?',(page['id'],)).fetchone() and not database.execute('SELECT 1 FROM database_records WHERE note_id=?',(page['id'],)).fetchone():
+                            ensure_document(database,page,self.m.fail,int(time.time()))
+                    elif getattr(self.state, 'canonical', False):
+                        clear_descendant_grants(connection, page['id'], uid, data['peer_id'], data['actor_id'])
+                revision = old['revision'] + 1 if old else 1
                 connection.execute('INSERT INTO grants VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(note_id,peer_id,actor_id) DO UPDATE SET role=excluded.role,revision=excluded.revision,active=excluded.active,device_id=excluded.device_id',
                                    (data['note_id'], uid, data['peer_id'], data['actor_id'], card.device_id,
                                     data['role'], revision, int(data['role'] != 'none')))

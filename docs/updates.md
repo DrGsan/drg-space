@@ -1,5 +1,11 @@
 # Updating DrG Space
 
+## 5.9.0
+
+Update the server and web assets together. Keep the existing Compose project name, environment file, volumes, encryption keys and any overlays. For a standard installation run `docker compose up -d --build --no-deps --wait app` from the updated checkout. If using overlays, pass the same `-f` options as before to `docker compose`.
+
+No database migration, new environment variable or Media update is required. Existing permissions and publication URLs remain valid. Personal invitations use the existing page access settings. For consistent handling of new grants, restore backups made with this version to 5.9.0 or later.
+
 ## 5.8.2
 
 Rebuild the application and web assets. If you use the Caddy overlay, recreate Caddy with the updated configuration and your existing Compose files. The proxy now reads MAX_FILE_SIZE_MB and ARCHIVE_MAX_GB. See [the installation guide](../INSTALL.md) for standalone proxy settings. Keep existing volumes and encryption keys. No schema migration is required.

@@ -211,7 +211,10 @@ async function scenario(browser){
   // Lifecycle: real invitation, explicit offboarding, audit and reversible deletion.
   const lifecycleSpace=(await api('/social/spaces','POST',{name:'Проверка жизненного цикла',template:'project'},csrf)).id;
   const lifecycleNote=await api('/notes','POST',{space_id:lifecycleSpace,title:'Сохранить до срока'},csrf);
-  await appSection(page,'Люди и группы');await page.reload();
+  await appSection(page,'Люди и группы');
+  // Reload only after the view transition has mounted and persisted the target section.
+  await expect(page.locator('[data-social-name="Проверка жизненного цикла"]')).toBeVisible();
+  await page.reload();
   await (await openRow(page,'Проверка жизненного цикла')).getByRole('button',{name:'＋ Участник',exact:true}).click();
   await page.getByRole('button',{name:'Пригласить по ссылке',exact:true}).click();
   await page.getByRole('button',{name:'Создать одноразовую ссылку',exact:true}).click();

@@ -4,7 +4,6 @@ import {accountLanguageChanged,locale,translateSystemText} from './core/i18n.js'
 import {mountLanguageSettings,mountPublicLanguage} from './modules/localization/index.js';
 import './modules/localization/localization.css';
 import {modal} from './core/modal.js';
-import {federationSharingDialog} from './modules/federation/sharing.js';
 import {federationErrorMessage} from './modules/federation/errors.js';
 import {setPeopleNames,rememberPeople} from './core/person-names.js';
 import {clearAvatarCache} from './core/avatar-cache.js';
@@ -629,20 +628,17 @@ function safeMarkdownLinks() {
     a.target = "_blank";
   });
 }
-async function sharePanel(nid,{database=false}={}) {
-  const el = modal(
-    `<p class="eyebrow">${tHtml("app:sharePage")}</p><h2>${tHtml("app:whoCanAccessThisPage")}</h2><form id="share-form"><label>${tHtml("app:accessMethod")}<select name="mode">${Object.entries(
+async function sharePanel(nid,{database=false,host}={}) {
+  const el=host;
+  el.innerHTML=`<form id="share-form"><label>${tHtml("app:accessMethod")}<select name="mode">${Object.entries(
       modes,
     )
       .map(([k, v]) => `<option value="${k}">${v}</option>`)
       .join(
         "",
-      )}</select></label><label>${tHtml("app:linkPermissions")}<select name="permission"><option value="view">${tHtml("app:readOnly")}</option><option value="edit">${tHtml("app:editing")}</option></select></label><p class="hint">${tHtml("app:editingChangesTheOriginalPageAnyoneWithA")}</p><label id="share-password" hidden>${tHtml("app:pagePassword")}<input type="password" name="password" aria-label="${tHtml("app:pagePassword")}" minlength="8" autocomplete="new-password"><span class="hint">${tHtml("app:doNotUseYourAccountPassword")}</span></label><label id="share-users" hidden>${tHtml("app:allowedUsernames")}<input name="allowed" placeholder="friend, another_friend"><span class="hint">${tHtml("app:accountsMustAlreadyBeRegisteredSeparateUsernamesWith")}</span></label><label class="check-label"><input id="no-expiry" type="checkbox" name="forever">${tHtml("app:noExpiry")}</label><div class="duration-fields"><label>${tHtml("app:duration")}<input type="number" name="duration" value="2" min="1" max="10000" required></label><label>${tHtml("app:unit")}<select name="unit"><option value="minutes">${tHtml("app:minutes")}</option><option value="hours">${tHtml("app:hours")}</option><option value="days" selected>${tHtml("app:days")}</option><option value="weeks">${tHtml("app:weeks")}</option><option value="months">${tHtml("app:months")}</option><option value="years">${tHtml("app:years")}</option></select></label></div><p class="hint">${tHtml("app:theDurationStartsWhenTheLinkIsCreated")}</p><button class="primary" type="submit">${tHtml("app:createLink")}</button></form><div id="created-link"></div><h3>${tHtml("app:createdLinks")}</h3><div id="existing-shares"></div>`,
-  );
+      )}</select></label><label>${tHtml("app:linkPermissions")}<select name="permission"><option value="view">${tHtml("app:readOnly")}</option><option value="edit">${tHtml("app:editing")}</option></select></label><p class="hint">${tHtml("app:editingChangesTheOriginalPageAnyoneWithA")}</p><label id="share-password" hidden>${tHtml("app:pagePassword")}<input type="password" name="password" aria-label="${tHtml("app:pagePassword")}" minlength="8" autocomplete="new-password"><span class="hint">${tHtml("app:doNotUseYourAccountPassword")}</span></label><label id="share-users" hidden>${tHtml("app:allowedUsernames")}<input name="allowed" placeholder="friend, another_friend"><span class="hint">${tHtml("app:accountsMustAlreadyBeRegisteredSeparateUsernamesWith")}</span></label><label class="check-label"><input id="no-expiry" type="checkbox" name="forever">${tHtml("app:noExpiry")}</label><div class="duration-fields"><label>${tHtml("app:duration")}<input type="number" name="duration" value="2" min="1" max="10000" required></label><label>${tHtml("app:unit")}<select name="unit"><option value="minutes">${tHtml("app:minutes")}</option><option value="hours">${tHtml("app:hours")}</option><option value="days" selected>${tHtml("app:days")}</option><option value="weeks">${tHtml("app:weeks")}</option><option value="months">${tHtml("app:months")}</option><option value="years">${tHtml("app:years")}</option></select></label></div><p class="hint">${tHtml("app:theDurationStartsWhenTheLinkIsCreated")}</p><button class="primary" type="submit">${tHtml("app:createLink")}</button></form><div id="created-link"></div><h3>${tHtml("app:createdLinks")}</h3><div id="existing-shares"></div>`;
   if(database){const permission=$('[name=permission]',el);permission.value='view';permission.disabled=true;permission.closest('label').nextElementSibling.textContent=tText("app:thisLinkOpensTheEntireDatabaseAndIts");}
   const select = $("[name=mode]", el);
-  const federated=document.createElement('section');federated.innerHTML=`<h3>${tHtml("app:otherDrgServers")}</h3><p class="hint">${tHtml("app:grantAccessToAConfirmedFriendWhoHas")}</p><button class="secondary compact" data-federation-share>${tHtml("app:selectAFriendFromAnotherServer")}</button>`;$('.modal',el).append(federated);
-  $('[data-federation-share]',el).onclick=()=>{$('.modal-close',el).click();federationSharingDialog(context(),nid);};
   select.onchange = () => {
     $("#share-password", el).hidden = select.value !== "password";
     $("[name=password]", el).required = select.value === "password";
@@ -650,7 +646,7 @@ async function sharePanel(nid,{database=false}={}) {
     $("[name=allowed]", el).required = select.value === "users";
   };
   $("#no-expiry", el).onchange = (e) => {
-    document
+    el
       .querySelectorAll(".duration-fields input,.duration-fields select")
       .forEach((x) => (x.disabled = e.target.checked));
   };
@@ -685,7 +681,7 @@ async function sharePanel(nid,{database=false}={}) {
       toast(e.message);
     }
   }
-  formBind("#share-form", async (f) => {
+  formBind($("#share-form",el), async (f) => {
     const r = await api("/notes/" + nid + "/shares", "POST", {
       mode: f.get("mode"),
       permission: database?"view":f.get("permission"),

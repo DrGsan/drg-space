@@ -26,11 +26,11 @@ def preload(c,notes,uid,session,stamp):
         for r in c.execute('SELECT id,note_id,kind,payload FROM note_assets WHERE id IN ('+','.join('?' for _ in batch)+')',tuple(batch)):
             c.note_catalog_assets[(r['id'],r['note_id'],r['kind'])]=r
     # Shared-page profiles are also request-scoped, not one query per note.
-    from app.note_access import participants
+    from app.note_access import participants, personal_shared
     from app.notifications import actors
     people=set()
     for n in notes:
-        if n['space_id']:people.update(participants(c,n));people.add(n['user_id'])
+        if n['space_id'] or personal_shared(c,n):people.update(participants(c,n));people.add(n['user_id'])
     c.note_profiles={person['id']:person for person in actors(c,sorted(people),stamp)}
 
 

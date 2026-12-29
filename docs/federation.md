@@ -8,7 +8,7 @@ Federation uses its own authenticated TLS endpoint, normally port 8444. Set FEDE
 
 Do not expose an unconfigured endpoint or trust arbitrary certificate headers. Verify the advertised hostname, routing, mutual authentication and access revocation between two disposable test instances before enabling federation on a working installation.
 
-Shared notes use the regular block editor and permissions. File transfers and invitations are bounded and authenticated. Federated personal calls use the private WebRTC/TURN transport; group invitation rooms use LiveKit. See voice-calls.md for transport requirements.
+The [Share menu](sharing.md) lists accepted external friends alongside local friends. The owner's server checks access on each operation. Open a friend's entry under Shared to request their catalog. Shared notes use the regular block editor and permissions. File transfers and invitations are bounded and authenticated. Federated personal calls use the private WebRTC/TURN transport; group invitation rooms use LiveKit. See voice-calls.md for transport requirements.
 
 ## Private chat attachments
 

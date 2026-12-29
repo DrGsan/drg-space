@@ -222,14 +222,16 @@ def create_notion_router(db,ready,now,fail,router=None):
         with db() as c:
             c.execute('BEGIN IMMEDIATE');n=access(c,nid,s['user_id'])
             if not can_manage(c,n,s['user_id']):fail(403,localized_message('thePageOwnerChangesPermissionsInAProject'))
+            from app.notion_sync.access import require_writable
+            require_writable(c,n,fail)
             from app.note_access import participants,save_rule,access_index
-            if not n['space_id'] or data.user_id not in participants(c,n):fail(422,localized_message('selectAPageParticipant'))
+            if data.user_id not in participants(c,n):fail(422,localized_message('selectAPageParticipant'))
             if (data.user_id==n['user_id'] and not access_index(c).work_space(n['space_id'])) or can_manage(c,n,data.user_id):fail(422,localized_message('theAuthorRetainsEditingOwnersAndAdministratorsRetain'))
             index=access_index(c)
             previous_role=index.role(n,data.user_id)
             _,policy=index.scope(n)
             if data.user_id in index.rules.get(nid,{}) or data.user_id not in index.members.get(n['space_id'],set()) or (policy and policy['mode']=='restricted'):save_rule(c,nid,data.user_id,data.role)
-            if data.role is None:c.execute('DELETE FROM note_permissions WHERE note_id=? AND user_id=?',(nid,data.user_id))
+            if data.role is None or not n['space_id']:c.execute('DELETE FROM note_permissions WHERE note_id=? AND user_id=?',(nid,data.user_id))
             else:
                 c.execute('INSERT INTO note_permissions VALUES(?,?,?) ON CONFLICT(note_id,user_id) DO UPDATE SET role=excluded.role',(nid,data.user_id,data.role))
             if n['space_id']:
@@ -261,8 +263,8 @@ def create_notion_router(db,ready,now,fail,router=None):
                 def ids(blocks):return {b.get('id') for b in blocks}|set().union(*(ids(b.get('children',[])) for b in blocks))
                 if block_id not in ids(json.loads(n['blocks'] or '[]')):fail(422,localized_message('theBlockWasNotFoundFirstSaveThe'))
             logins=set(re.findall(r'(?<![\w@])@([a-z0-9_.-]{3,40})',data.body.lower()));mentions=[]
-            if n['space_id']:
-                from app.note_access import participants
+            from app.note_access import participants,personal_shared
+            if logins and (n['space_id'] or personal_shared(c,n)):
                 allowed=participants(c,n)
                 mentions=[u['id'] for u in c.execute('SELECT id,login FROM users') if u['id'] in allowed and u['login'] in logins]
             cid=secrets.token_urlsafe(12)

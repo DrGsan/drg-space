@@ -35,5 +35,16 @@ export function bindAudience(host,value,save,preview){
 }
 
 export function accessExplanation(user){
-  return (user.sources||[]).map(s=>s.kind==='team'?tText("notes:team", {value0:(s.label), value1:(roles.find(r=>r[0]===s.role)?.[1]||s.role)}):s.label).join('; ');
+  return (user.sources||[]).map(source=>{
+    const role=roles.find(r=>r[0]===source.role)?.[1]||source.role;
+    switch(source.kind){
+      case 'team':return tText("notes:team",{value0:source.label,value1:role})+(source.inherited?' · '+tText('notes:inheritedAccess'):'');
+      case 'person':return source.inherited?tText('notes:inheritedAccess'):tText('notes:directInvite');
+      case 'personal':return tText('notes:sourcePersonal');
+      case 'workspace':return tText('notes:sourceWorkspace');
+      case 'manager':return tText('notes:sourceManager');
+      case 'creator':return tText('notes:sourceCreator');
+      default:return source.label;
+    }
+  }).join(' · ');
 }

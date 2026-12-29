@@ -2,6 +2,14 @@
 
 Sharing creates an explicit access grant. Page and shared-space roles control supported viewing and editing operations; site-level administration is a separate permission. Personal content does not become public merely because its identifier is known.
 
+## Invite a friend
+
+Open Share on the page. Select one or more confirmed friends, choose a role and select Add. The server name distinguishes external friends even if they use the same login. Local friends can view, comment or edit. External friends can view or edit. The original stays on the owner's server.
+
+The invitation covers the page and its subpages. An explicit restriction on a subpage takes precedence. Change a person's role or remove their access from the same menu. Removing a personal grant withdraws that person's invitations in the branch. A team or a separately published link can still give access. Review each source next to the participant and check the Links tab separately. Copying an internal page address does not create a grant.
+
+Under Shared in the personal workspace, a page appears once regardless of how many friends received access. The label identifies an outgoing page or its owner. Pages in a shared workspace remain in that workspace for its members. For an incoming external page, expand the friend under Shared to fetch the current list from their server. If the connection fails, use Reconnect. A failed request does not create another copy.
+
 ## Page publications
 
 Review the publication's audience, access mode, password and expiry settings before creating a link. A publication can expose content to people outside the account's ordinary shared spaces. Revoking it blocks new access through that publication without deleting the underlying page.

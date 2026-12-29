@@ -48,8 +48,10 @@ try{
   await expect(page.locator('.db-edited-time').first()).toHaveText('18/02/2022 16:02');
   await expect(page.locator('.db-tag').first()).toHaveText('IT');
   await expect(page.locator('#share-page')).toBeVisible();await page.locator('#share-page').click();
-  await expect(page.locator('[name=permission]')).toBeDisabled();
-  await page.locator('.modal-close').click();
+  const sharing=page.locator('.note-access-popover');
+  await sharing.locator('[data-access-publish]').click();
+  await expect(sharing.locator('#share-form [name=permission]')).toBeDisabled();
+  await sharing.locator('.modal-close').click();
   await page.getByRole('tab',{name:'Архив',exact:true}).click();await expect(page.locator('.db-list-row')).toHaveCount(10);
   await expect(page.locator('.db-list-row').first()).toContainText('Архив');
   await page.locator('#db-add-bottom').click();

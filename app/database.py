@@ -265,7 +265,7 @@ class Connection:
     def _execute(self, query, parameters=()):
         mutation=re.match(r'^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(\w+)',query,re.I)
         if mutation and mutation[1].lower() in {'notes','federation_grants','collaborative_docs'}:self.federation_collaborative_ids=None
-        if mutation and mutation[1].lower() in {'notes','note_permissions','spaces','space_members','users','app_settings'}:self.note_access_index=None
+        if mutation and mutation[1].lower() in {'notes','note_permissions','spaces','space_members','users','app_settings','friendships','notion_pages','notion_roots'}:self.note_access_index=None
         invalidate=mutation and (mutation[1].lower() in {'notes','collaborative_docs','messages','chat_reads','notifications','push_deliveries','note_permissions','spaces','space_members','users','sessions','note_unlocks','app_settings','security_bans','social_requests'} or mutation[1].lower().startswith('federation_'))
         # Reordering failed deliveries is a retry bookkeeping write. Waking
         # the dispatcher on its own failure would bypass its retry interval.
