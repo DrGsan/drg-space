@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.10.0
+
+Update the app and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep all volumes and encryption keys. No database migration, new environment variable or Media update is required. Existing databases keep their views. Clients that omit the optional initial view keep the previous defaults.
+
 ## 5.9.2
 
 Update the app and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep all volumes and encryption keys. No database migration, new environment variable or Media update is required. Only newly created member accounts receive the compact layout. Existing accounts, restored users and the initial owner keep their previous defaults.

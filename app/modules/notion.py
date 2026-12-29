@@ -1,9 +1,9 @@
 """Typed note databases, inherited page roles and contextual discussions."""
-from app.i18n import message as localized_message
+from app.i18n import message as localized_message, system_text, text
 import json, secrets, re, math
 from app.notifications import notify,actor
 from datetime import date
-from typing import Literal
+from typing import Literal, get_args
 from app.http import Router, Request
 from pydantic import BaseModel, Field, ConfigDict
 from app.modules.social import note_access
@@ -17,9 +17,31 @@ CREATE TABLE IF NOT EXISTS note_comments(id TEXT PRIMARY KEY,note_id TEXT NOT NU
 CREATE INDEX IF NOT EXISTS note_comment_idx ON note_comments(note_id,created);
 '''
 TYPES={'text','number','checkbox','select','multi_select','date','url','formula','relation','rollup','dependency'}
-VIEWS={'table','list','board','calendar','gallery','timeline'}
+InitialView=Literal['table','list','board','calendar','gallery','timeline']
+VIEWS=set(get_args(InitialView))
 DEFAULT_PROPERTIES=[{'id':'status','name':'Статус','type':'select','options':['Запланировано','В работе','Готово']},{'id':'date','name':'Срок','type':'date'},{'id':'tags','name':'Метки','type':'multi_select','options':['Личное','Работа','Семья']}]
-DEFAULT_VIEWS=[{'id':kind,'name':name,'type':kind,'group_by':'status' if kind=='board' else None,'date_by':'date' if kind in ('calendar','timeline') else None,'filter':None,'sort':None,'visible':[]} for kind,name in [('table','Таблица'),('board','Доска'),('calendar','Календарь'),('gallery','Галерея'),('timeline','Временная шкала')]]
+
+def _view(kind,name):
+    return {'id':kind,'name':name,'type':kind,'group_by':'status' if kind=='board' else None,
+            'date_by':'date' if kind in ('calendar','timeline') else None,'filter':None,'sort':None,'visible':[]}
+
+DEFAULT_VIEWS=[_view(kind,name) for kind,name in [('table','Таблица'),('board','Доска'),('calendar','Календарь'),('gallery','Галерея'),('timeline','Временная шкала')]]
+
+
+def database_defaults(initial_view):
+    """Localize the new template once. Saved labels and legacy clients stay unchanged."""
+    if initial_view is None:
+        return DEFAULT_PROPERTIES, DEFAULT_VIEWS
+    properties=[]
+    for default in DEFAULT_PROPERTIES:
+        prop={**default,'name':text('databaseDue') if default['id']=='date' else system_text(default['name'])}
+        if 'options' in default:
+            prop['options']=[system_text(option) for option in default['options']]
+        if default['id']=='tags':
+            prop['options'].append(text('databaseArchive'))
+        properties.append(prop)
+    order=sorted(get_args(InitialView), key=lambda kind: kind!=initial_view)
+    return properties, [_view(kind,text('databaseList' if kind=='list' else kind)) for kind in order]
 
 
 def record_preview(c,row):
@@ -127,6 +149,10 @@ class DatabaseCreate(Strict):
     title:str=Field(min_length=1,max_length=200)
     parent_id:str|None=None
     space_id:str|None=None
+    initial_view:InitialView|None=None
+class DatabaseConversion(Strict):
+    version:int=Field(ge=1,strict=True)
+    initial_view:InitialView
 class DatabaseTitle(Strict):
     title:str=Field(min_length=1,max_length=200)
     version:int=Field(ge=1)
@@ -181,7 +207,13 @@ def create_notion_router(db,ready,now,fail,router=None):
         session=ready(request)
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            return operations(c,session).create(data.title,data.parent_id,data.space_id)
+            return operations(c,session).create(data.title,data.parent_id,data.space_id,initial_view=data.initial_view)
+    @r.post('/api/notes/{nid}/database')
+    def convert_page(nid:str,data:DatabaseConversion,request:Request):
+        session=ready(request)
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            return operations(c,session).convert(nid,data.version,data.initial_view)
     @r.patch('/api/notes/{nid}/database-title')
     def title(nid:str,data:DatabaseTitle,request:Request):
         session=ready(request)

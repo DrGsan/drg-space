@@ -35,6 +35,12 @@ export function applyPageView(host, value) {
   host.classList.toggle('page-small-text', value.small_text === true);
 }
 const paths = {
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/>',
+  board: '<rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="11" rx="2"/>',
+  list: '<path d="M4 6h1m-1 6h1m-1 6h1M9 6h11M9 12h11M9 18h11"/>',
+  timeline: '<path d="M4 3v18M8 5h8v3H8zM12 11h9v3h-9zM8 17h6v3H8z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h1m4 0h1"/>',
+  gallery: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   edit: '<path d="m15 5 4 4m-15 7 1-4L16 1l4 4L9 16H4Z" transform="translate(0 2)"/>',
   sparkles: '<path d="m11 3 1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9L11 3Zm8 10v6m-3-3h6M5 16v4m-2-2h4"/>',

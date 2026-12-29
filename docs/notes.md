@@ -10,6 +10,14 @@ Child pages belong to a hierarchy. Moving and ordering pages preserves identity 
 
 Note databases add typed properties, records, named views, filters and sorting. Their access follows the owning page and space. Duplicating or importing records validates their database relationships instead of copying arbitrary foreign IDs.
 
+### Start a database
+
+On a new private page, type to write a note or select **Table**, **Board**, **List**, **Timeline**, **Calendar** or **Gallery**. The selected view opens first. You can also start from a template or import a file. Saving just a title keeps the choice available and preserves the page address. Pages with content, attachments, child pages or shared editing stay intact. To add a separate database on an editable page, use the database command in the slash menu.
+
+For example, choose **List**, open its view settings, name the view **Notes** and filter for tags that do not contain **Archive**. Save it, reopen settings, change the name to **Archive**, switch the filter to **contains** and create a separate view. Both lists use the same records. Untagged records stay in **Notes**. Adding or removing the exact tag moves a record between the two views.
+
+An individual Markdown export carries the page text. Use the account data archive to transfer database properties, views and records. A CSV from a Notion ZIP does not describe the original tabs or filters.
+
 ## Notes assistant
 
 Use the AI button in the note editor to open the composer at the bottom of the note. Answers appear above the input. Use the conversation button to collapse or reopen the transcript, or close the composer when finished. Ask a question or describe what to write, add or revise. The assistant can format sections, lists, inline emphasis and native code blocks. The assistant saves requested edits automatically and reveals the new text in chat and in the visible editor. Ask for an online cover to see Wikimedia Commons photos, then select a photo to apply it and save its attribution. Ask for a follow-up change in the same conversation or open **Page history** from the saved message to restore the previous version. A full rewrite retains existing page shortcuts and attachments. **AI → Use as a source** starts a chat with the current page selected as its reference.

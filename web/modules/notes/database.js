@@ -4,7 +4,10 @@ import './database.css';
 import {pageIcon} from '../../core/page-assets.js';
 import { $, esc } from '../../core/ui.js';
 const labels={text:tText("notes:text"),number:tText("notes:number"),checkbox:tText("notes:checkbox"),select:tText("notes:selection"),multi_select:tText("notes:tags"),date:tText("notes:datePeriod"),url:tText("notes:link"),formula:tText("notes:formula"),relation:tText("notes:relation"),rollup:'Rollup',dependency:tText("notes:dependency")};
-const viewNames={table:tText("notes:table"),list:tText("notes:list"),board:tText("notes:board"),calendar:tText("notes:calendar"),gallery:tText("notes:gallery"),timeline:tText("notes:timeline")};
+export const viewNames={
+ table:tText("notes:table"),board:tText("notes:board"),list:tText("notes:list"),
+ timeline:tText("notes:timeline"),calendar:tText("notes:calendar"),gallery:tText("notes:gallery"),
+};
 export const display=v=>v==null?'':Array.isArray(v)?v.map(display).join(', '):typeof v==='object'?(v.start||'')+(v.end&&v.end!==v.start?' → '+v.end:''):typeof v==='boolean'?(v?'✓':'—'):String(v);
 function input(p,value,db){
  const id='property-'+p.id,v=value??'';

@@ -1,4 +1,7 @@
 {
+  "startDatabase": "Начать с базы",
+  "initialView": "Начальный вид",
+  "startImport": "Импорт",
   "sourcePersonal": "Личная страница",
   "sourceCreator": "Автор страницы",
   "sourceWorkspace": "Участник пространства",

@@ -1,4 +1,7 @@
 {
+  "release5_10_0Title": "Choose a view on a blank page",
+  "release5_10_0Change1": "Start a database with a table, board, list, timeline, calendar or gallery. Templates and import are also available on a blank private page.",
+  "release5_10_0Change2": "Choose the first view when adding a database from the tools or slash menu. Existing databases and their saved views are unchanged.",
   "release5_9_2Title": "A simpler home page for new members",
   "release5_9_2Change1": "New members start with six widgets for the clock, files, reminders, favorite notes, calendar and recent notes.",
   "release5_9_2Change2": "Existing accounts keep their home layout and enabled sections, even if they have never customized them.",

@@ -1,4 +1,7 @@
 {
+  "startDatabase": "Start a database",
+  "initialView": "First view",
+  "startImport": "Import",
   "sourcePersonal": "Personal page",
   "sourceCreator": "Page creator",
   "sourceWorkspace": "Workspace member",
