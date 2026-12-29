@@ -4,6 +4,7 @@ Names and paths never become storage keys. Chunk authentication includes the
 object id and index; an authenticated terminator rejects truncated objects.
 """
 import hashlib
+import io
 import json
 import os
 import re
@@ -64,29 +65,38 @@ class LocalWriter:
         self.path.unlink(missing_ok=True)
 
 class S3Writer:
+    PART_SIZE = 8 * 1024 * 1024
+
     def __init__(self,client,bucket,key,*,new_object=False):
-        self.client,self.bucket,self.key=client,bucket,key;self.buffer=bytearray();self.parts=[];self.upload=None;self.publishing=False;self.finished=False
+        self.client,self.bucket,self.key=client,bucket,key;self.buffer=io.BytesIO();self.parts=[];self.upload=None;self.publishing=False;self.finished=False
         self.new_object=new_object
-    def part(self,body):
+    def part(self):
         if self.upload is None:self.upload=s3_call(self.client.create_multipart_upload,Bucket=self.bucket,Key=self.key,ContentType='application/octet-stream')['UploadId']
         number=len(self.parts)+1
-        result=s3_call(self.client.upload_part,Bucket=self.bucket,Key=self.key,UploadId=self.upload,PartNumber=number,Body=body)
+        # UploadPart is synchronous. Keep the stream seekable for SDK retries,
+        # then overwrite it in place. A short final part must not send stale bytes.
+        self.buffer.truncate()
+        self.buffer.seek(0)
+        result=s3_call(self.client.upload_part,Bucket=self.bucket,Key=self.key,UploadId=self.upload,PartNumber=number,Body=self.buffer)
+        self.buffer.seek(0)
         self.parts.append({'ETag':result['ETag'],'PartNumber':number})
     def write(self,body):
-        self.buffer.extend(body)
-        while len(self.buffer)>=8*1024*1024:
-            part=bytes(self.buffer[:8*1024*1024]);del self.buffer[:len(part)];self.part(part)
+        remaining=memoryview(body)
+        while remaining:
+            count=self.buffer.write(remaining[:self.PART_SIZE-self.buffer.tell()])
+            remaining=remaining[count:]
+            if self.buffer.tell()==self.PART_SIZE:self.part()
     def finish(self):
         if self.upload:
-            if self.buffer:self.part(bytes(self.buffer))
+            if self.buffer.tell():self.part()
             self.publishing=True
             s3_call(self.client.complete_multipart_upload,Bucket=self.bucket,Key=self.key,UploadId=self.upload,MultipartUpload={'Parts':self.parts})
         else:
             self.publishing=True
-            s3_call(self.client.put_object,Bucket=self.bucket,Key=self.key,Body=bytes(self.buffer),ContentType='application/octet-stream')
-        self.buffer.clear();self.finished=True
+            s3_call(self.client.put_object,Bucket=self.bucket,Key=self.key,Body=self.buffer.getvalue(),ContentType='application/octet-stream')
+        self.buffer.close();self.finished=True
     def abort(self):
-        self.buffer.clear()
+        self.buffer.close()
         try:
             if self.upload and not self.finished:self.client.abort_multipart_upload(Bucket=self.bucket,Key=self.key,UploadId=self.upload)
         finally:
