@@ -1,4 +1,5 @@
 """Page guest authorization, revocation, branches and portable storage."""
+import pytest
 from tests.test_security import owner,member,client,reset
 from tests.test_social import family,join
 from tests.test_widgets import image_bytes
@@ -90,15 +91,16 @@ def test_personal_export_omits_revoked_content_and_includes_external_shared_page
     # The imported private copy remains, while the revoked source is excluded.
     assert root['id'] not in {n['id'] for n in g.get('/api/notes').json()}
 
-def test_revoked_guest_cannot_bypass_attachment_scope_or_submit_updates_on_open_socket():
+@pytest.mark.parametrize('personal',[False,True])
+def test_revoked_guest_cannot_bypass_attachment_scope_or_submit_updates_on_open_socket(personal):
     import base64
-    import pytest
     from app.http import WebSocketDisconnect
     from tests.test_social import shared,initialize,hello,next_event,load_doc,content
-    c,_,_=owner();g,_=trusted_member(c);sid=family(c);uid=g.get('/api/me').json()['id']
-    hidden=shared(c,sid);allowed=shared(c,sid);initialize(c,hidden['id'])
+    c,_,_=owner();g,_=trusted_member(c);sid=None if personal else family(c);uid=g.get('/api/me').json()['id']
+    hidden=shared(c,sid);allowed=shared(c,sid)
     attachment=c.post('/api/notes/'+hidden['id']+'/files?name=private.png',content=image_bytes()).json()
     invite(c,hidden['id'],'friend');invite(c,allowed['id'],'friend')
+    initialize(c,hidden['id'])
     with g.websocket_connect('/api/live/notes/'+hidden['id']) as ws:
         hello(ws,g,99);event=next_event(ws,'sync');doc=load_doc(base64.b64decode(event['state']));content(doc).insert(0,'Forbidden change ')
         assert c.delete('/api/notes/'+hidden['id']+'/members/'+uid).status_code==200
@@ -161,3 +163,176 @@ def test_catalog_metadata_uses_current_invites_without_document_payload():
     assert 'blocks' in g.get('/api/notes/'+root['id']).json()
     uid=g.get('/api/me').json()['id'];c.delete('/api/notes/'+root['id']+'/members/'+uid)
     assert g.get('/api/notes?catalog=true').json()==[]
+
+
+def test_personal_invitation_is_scoped_to_confirmed_friend_and_preserves_original_and_links():
+    c,_,_=owner();guest,_=trusted_member(c);stranger,_=member(c,'stranger')
+    uid=guest.get('/api/me').json()['id']
+    root=create(c,'Private root',None)
+    page=create(c,'Invite here',None,root['id'])
+    child=create(c,'Nested page',None,page['id'])
+    url='/api/notes/'+page['id']
+    link=c.post(url+'/shares',json={'mode':'public'}).json()['token']
+    before=guest.get('/api/social').json()
+    assert [u['login'] for u in c.get(url+'/member-options').json()]==['friend']
+    assert c.post(url+'/members',json={'logins':['friend','stranger']}).status_code==403
+    assert guest.get(url).status_code==404
+    assert client().post(url+'/members',json={'logins':['friend']}).status_code==401
+    assert c.post(url+'/members',json={'logins':['friend']},headers={'x-csrf-token':'bad'}).status_code==403
+    invite(c,page['id'],'friend','viewer')
+    assert guest.get('/api/social').json()==before
+    assert c.get(url+'/member-options').json()==[]
+    assert stranger.get(url).status_code==404
+    assert guest.get('/api/notes/'+root['id']).status_code==404
+    assert {n['id'] for n in guest.get('/api/notes?catalog=true').json()}=={page['id'],child['id']}
+    assert guest.get(url).json()['space_id'] is None
+    assert guest.get(url).json()['manage'] is False
+    assert guest.get(url).json()['role']=='viewer'
+    assert c.get(url+'/permissions').json()['publish'] is True
+    assert guest.get(url+'/permissions').json()['publish'] is False
+    assert guest.patch(url,json={'icon':'📌'}).status_code==403
+    assert guest.post(url+'/comments',json={'body':'Forbidden'}).status_code==403
+    assert c.put(url+'/permissions',json={'user_id':uid,'role':'editor'}).status_code==200
+    assert guest.patch(url,json={'icon':'📌'}).status_code==200
+    assert c.get(url).json()['icon']=='📌'
+    assert guest.get('/api/notes/'+child['id']).json()['role']=='editor'
+    for item,inherited in [(page,False),(child,True)]:
+        people=c.get('/api/notes/'+item['id']+'/permissions').json()['members']
+        source=next(p for p in people if p['id']==uid)['sources'][0]
+        assert source['kind']=='person' and source['inherited'] is inherited
+    assert guest.get(url+'/member-options').status_code==403
+    assert guest.post(url+'/members',json={'logins':['stranger']}).status_code==403
+    assert guest.put(url+'/permissions',json={'user_id':uid,'role':'editor'}).status_code==403
+    assert guest.get(url+'/shares').status_code==403
+    assert guest.post(url+'/shares',json={'mode':'public'}).status_code==403
+    assert guest.delete('/api/shares/'+link).status_code==403
+    assert c.delete(url+'/members/'+c.get('/api/me').json()['id']).status_code==422
+    assert c.delete(url+'/members/'+uid).status_code==200
+    assert guest.get(url).status_code==404
+    assert guest.get('/api/notes/'+child['id']).status_code==404
+    assert guest.get('/api/notes/search?q=Nested').json()['total']==0
+    assert client().get('/api/shared/'+link).status_code==200
+
+
+def test_personal_child_restrictions_and_revocation_survive_reinvitation_and_backup():
+    from tests.test_admin import backup,headers
+    c,_,_=owner();guest,_=trusted_member(c);other,_=trusted_member(c,'second')
+    uid=guest.get('/api/me').json()['id']
+    root=create(c,'Root',None)
+    child=create(c,'Restricted',None,root['id'])
+    branch=create(c,'Other branch',None,root['id'])
+    url='/api/notes/'+root['id'];nested='/api/notes/'+child['id']
+    assert c.post(url+'/members',json={'logins':['friend','second'],'role':'viewer'}).status_code==200
+    assert c.put(nested+'/permissions',json={'user_id':uid,'role':'commenter'}).status_code==200
+    assert c.put(url+'/permissions',json={'user_id':uid,'role':'editor'}).status_code==200
+    assert guest.get(nested).json()['role']=='commenter'
+    assert guest.post(nested+'/comments',json={'body':'Hello @owner'}).status_code==200
+    assert guest.patch(nested,json={'icon':'📌'}).status_code==403
+    assert c.delete(nested+'/members/'+uid).status_code==200
+    assert guest.get(nested).status_code==404
+    invite(c,branch['id'],'friend','editor')
+    assert c.delete(url+'/members/'+uid).status_code==200
+    assert guest.get('/api/notes').json()==[]
+    assert len(other.get('/api/notes').json())==3
+    invite(c,root['id'],'friend','viewer')
+    assert guest.get(nested).status_code==404
+    assert guest.get('/api/notes/'+branch['id']).json()['role']=='viewer'
+    archive=backup(c)
+    assert c.delete(url+'/members/'+uid).status_code==200
+    restored=c.post('/api/admin/backups/restore',content=archive,headers=headers())
+    assert restored.status_code==200,restored.text
+    from app.note_access import access_index
+    with m.db() as db:
+        index=access_index(db)
+        assert index.personal_role(index.pages[root['id']],uid)=='viewer'
+        assert not index.visible(index.pages[child['id']],uid)
+
+
+def test_personal_inheritance_stops_at_owner_boundary_and_expired_friendship():
+    from app.note_access import access_index,can_view
+    from app.workspace_lifecycle import destroy
+    c,_,_=owner();guest,_=trusted_member(c);other,_=trusted_member(c,'second')
+    uid=guest.get('/api/me').json()['id']
+    root=create(c,'Root',None);page=create(other,'Unrelated',None)
+    invite(c,root['id'],'friend','editor')
+    sid=guest.get('/api/social').json()['spaces'][0]['id']
+    with m.db() as db:
+        db.execute('UPDATE notes SET parent_id=? WHERE id=?',(root['id'],page['id']))
+        row=db.execute('SELECT * FROM notes WHERE id=?',(page['id'],)).fetchone()
+        assert not can_view(db,row,uid)
+        assert not access_index(db).visible(row,uid)
+        db.execute('UPDATE notes SET parent_id=NULL WHERE id=?',(page['id'],))
+    assert c.delete('/api/social/spaces/'+sid).status_code==200
+    assert guest.get('/api/notes/'+root['id']).status_code==404
+    assert c.post('/api/notes/'+root['id']+'/members',json={'logins':['friend']}).status_code==403
+    with m.db() as db:
+        destroy(db,sid,m.now())
+        assert uid not in access_index(db).rules.get(root['id'],{})
+
+
+def test_publication_indicator_matches_friend_creator_and_workspace_management():
+    c,_,_=owner();guest,_=trusted_member(c)
+    sid=guest.get('/api/social').json()['spaces'][0]['id']
+    space=family(c);join(c,guest,space)
+    for scope,creator_publishes in [(sid,True),(space,False)]:
+        page=create(guest,'Created by friend',scope)
+        url='/api/notes/'+page['id']
+        for user,expected in [(guest,creator_publishes),(c,not creator_publishes)]:
+            assert user.get(url+'/permissions').json()['publish'] is expected
+            assert user.get(url+'/shares').status_code==(200 if expected else 403)
+
+
+def test_personal_copy_preserves_child_restrictions_without_copying_invitations():
+    c,_,_=owner();guest,_=trusted_member(c);direct,_=trusted_member(c,'direct')
+    uid=guest.get('/api/me').json()['id']
+    parent=create(c,'Parent',None)
+    child=create(c,'Child',None,parent['id'])
+    invite(c,parent['id'],'friend','editor')
+    invite(c,child['id'],'friend','viewer')
+    invite(c,child['id'],'direct','editor')
+    path='/api/notes/'+child['id']
+    copy=c.post(path+'/duplicate').json()
+    assert guest.get('/api/notes/'+copy['id']).json()['role']=='viewer'
+    assert direct.get('/api/notes/'+copy['id']).status_code==404
+    assert c.delete(path+'/members/'+uid).status_code==200
+    restricted=c.post(path+'/duplicate').json()
+    assert guest.get('/api/notes/'+restricted['id']).status_code==404
+
+
+def test_notion_linked_copies_do_not_accept_direct_or_inherited_guests():
+    from tests.test_notion_sync_service import initialized,imported,ROOT,CHILD
+    c,session,_,service,_=initialized()
+    _,pages=imported(service,session)
+    guest,_=trusted_member(c)
+    uid=guest.get('/api/me').json()['id']
+    root=create(c,'Shared parent',None)
+    invite(c,root['id'],'friend','editor')
+    with m.db() as db:
+        db.execute('UPDATE notes SET parent_id=? WHERE id=?',(root['id'],pages[ROOT]))
+    for nid in [pages[ROOT],pages[CHILD]]:
+        url='/api/notes/'+nid
+        assert c.post(url+'/members',json={'logins':['friend'],'role':'viewer'}).status_code==423
+        assert c.put(url+'/permissions',json={'user_id':uid,'role':'editor'}).status_code==423
+        assert guest.get(url).status_code==404
+    assert {n['id'] for n in guest.get('/api/notes').json()}=={root['id']}
+
+
+def test_inactive_personal_permissions_are_not_effective_and_archive_rejects_strangers():
+    from app.account_lifecycle import schedule
+    from app.note_access import access_index,save_rule,validate_archive
+    c,_,_=owner();guest,_=trusted_member(c);stranger,_=member(c,'stranger')
+    uid=guest.get('/api/me').json()['id'];other=stranger.get('/api/me').json()['id']
+    page=create(c,'Personal',None)
+    invite(c,page['id'],'friend','viewer')
+    with m.db() as db:
+        schedule(db,uid,None,m.now(),m.fail)
+        index=access_index(db)
+        assert not index.visible(index.pages[page['id']],uid)
+        invalid=[]
+        validate_archive(db,lambda:invalid.append(True))
+        assert not invalid
+        save_rule(db,page['id'],other,'editor')
+        validate_archive(db,lambda:invalid.append(True))
+        assert invalid==[True]
+        index=access_index(db)
+        assert not index.visible(index.pages[page['id']],other)

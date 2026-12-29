@@ -96,6 +96,28 @@ async function scenario(page){
   expect((await friend.api('/social')).spaces[0].members).toHaveLength(2);
   expect((await friend.api('/notes')).map(n=>n.id)).toEqual([secret.id]);
   await page.keyboard.press('Escape');await expect(panel).toHaveCount(0);
+  // Starting in Shared creates a private original. Choosing a friend grants
+  // access, while opening either tab alone must not publish the page.
+  await page.locator('#notes-space').selectOption('private');
+  await page.locator('[data-create-scope=shared]').click();
+  await expect(panel.locator('.note-access-invite summary')).toBeVisible();
+  const id=new URL(page.url()).pathname.split('/').at(-1);
+  const original=await api('/notes/'+id);
+  expect(original.space_id).toBeNull();
+  expect(original.shared_personal).toBeFalsy();
+  await expect(panel).toContainText('вложенные страницы');
+  await page.setViewportSize({width:320,height:680});
+  await panel.locator('[data-access-publish]').click();
+  await expect(panel.locator('#share-form')).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await panel.locator('[data-access-people]').click();
+  await panel.locator('.note-access-invite summary').click();
+  await panel.locator('[name=friend][value=friend]').check();
+  await panel.locator('.note-access-invite [type=submit]').click();
+  await expect(friendRole()).toContainText('Просмотр');
+  expect((await friend.api('/notes/'+id)).role).toBe('viewer');
+  expect((await api('/notes/'+id+'/shares'))).toHaveLength(0);
+  await expect(page.locator('[data-sidebar-section=shared] [data-tree-row="'+id+'"]')).toHaveCount(1);
   expect(errors).toEqual([]);expect(guestErrors).toEqual([]);
   await friend.context.close();await guest.context.close();
 }

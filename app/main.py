@@ -591,7 +591,7 @@ from app.modules.realtime import create_realtime_router
 realtime_router=create_realtime_router(db,ready,module_guard,tokens,protection,storage_gate,lambda:now(),fail,PUBLIC_URL,coordinator=process_coordinator)
 app.include_router(realtime_router)
 from app.modules.note_blocks import create_note_blocks_router
-app.include_router(create_note_blocks_router(db,notes_ready,owned_note,lambda:now(),fail,realtime_router.publication_update))
+app.include_router(create_note_blocks_router(db,notes_ready,owned_note,lambda:now(),fail,realtime_router.publication_update,notes_router.serialize_note))
 from app.modules.calls import create_calls_router
 from app.federation.calls import federated_busy
 app.include_router(create_calls_router(db,module_guard('chat'),rate,lambda:now(),fail,federation_busy=federated_busy))

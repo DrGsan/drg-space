@@ -1,4 +1,8 @@
 {
+  "release5_9_0Title": "Sharing notes with friends",
+  "release5_9_0Change1": "Invite friends from your own server and other servers in one Share menu. External friends display their server name.",
+  "release5_9_0Change2": "See which subpages inherit access before sharing. Individual restrictions and published links stay in place.",
+  "release5_9_0Change3": "See who shared a page in Shared and retry the connection when a friend’s server is unavailable.",
   "release5_8_2Title": "Upload limits and runtime updates",
   "release5_8_2Change1": "The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.",
   "release5_8_2Change2": "Update the runtime and database driver while retaining the existing storage formats.",

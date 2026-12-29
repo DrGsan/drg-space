@@ -141,6 +141,7 @@ test("complete account, notes, sharing, tasks, invitations and mobile flow", asy
   await expect(page.locator("#page-save-status")).toContainText("Сохранено");
   await expect(page.getByRole("button", { name: "Поделиться" })).toBeVisible();
   await page.getByRole("button", { name: "Поделиться" }).click();
+  await page.locator(".note-access-popover [data-access-publish]").click();
   await page.getByLabel("Способ доступа").selectOption("password");
   await page
     .getByLabel("Пароль страницы", { exact: true })
@@ -187,6 +188,7 @@ test("complete account, notes, sharing, tasks, invitations and mobile flow", asy
   await appSection(page, 'Заметки');
   await page.locator(".tree-open").filter({hasText:"План на неделю"}).click();
   await page.getByRole("button", { name: "Поделиться" }).click();
+  await page.locator(".note-access-popover [data-access-publish]").click();
   await page.getByRole("button", { name: "Отозвать", exact: true }).click();
   await friend.reload();
   await expect(

@@ -7,45 +7,88 @@ import {pageLayout} from '../notes/page-layout.js';
 import {mountDatabase,recordForm,display} from '../notes/database.js';
 import {databaseIntent,databasePayload,validateDatabasePayload} from './database-protocol.js';
 import {contacts,operate,base64,unbase64,saveDraft,loadDraft,peerOrigin,assetBlobMime} from './client.js';
+import {externalLabel} from './labels.js';
 import './federation.css';
+
+const sameFriend=(a,b)=>a?.peer_id===b?.peer_id&&a?.actor_id===b?.actor_id;
 
 const noteId=note=>note.note_id||note.id;
 export class FederatedNotes {
   constructor(workspace,ctx){this.workspace=workspace;this.ctx=ctx;this.uid=ctx.state.me.id;this.sequence=0;this.assets=new Map();this.dbResources=new Map();this.pending=[];this.active=false;this.closed=false;}
+  attach(){
+    const section=$('[data-sidebar-section="shared"]',this.workspace.host);
+    if(!section||!this.list||this.closed)return;
+    if(this.list.parentNode!==section)section.append(this.list);
+    const empty=$('[data-shared-empty]',section);
+    if(empty)empty.hidden=!this.list.hidden;
+  }
   async mount(){
-    this.list=document.createElement('section');this.list.className='federation-remote-tree';this.list.hidden=true;this.list.setAttribute('aria-label',tText("federation:notesFromOtherServers"));$('#page-tree',this.workspace.host).after(this.list);
+    this.list=document.createElement('section');
+    this.list.className='federation-remote-tree';this.list.hidden=true;
+    this.list.setAttribute('aria-label',tText("federation:notesFromOtherServers"));
+    this.attach();
     try{
-      const info=await this.ctx.api('/federation/info');if(!info.enabled||this.closed||!this.list.isConnected){this.list.hidden=true;return;}
-      this.people=(await contacts(this.ctx)).filter(person=>person.status==='accepted');this.drawList();
+      const info=await this.ctx.api('/federation/info');
+      if(!info.enabled||this.closed)return;
+      this.people=(await contacts(this.ctx)).filter(person=>person.status==='accepted');
+      if(this.closed)return;
+      this.drawList();
       const requested=this.ctx.state.federationContact;delete this.ctx.state.federationContact;
-      if(requested&&this.people.some(person=>person.peer_id===requested.peer_id&&person.actor_id===requested.actor_id))await this.openContact(requested);
-    }catch{this.list.hidden=true;}
+      const match=this.people.find(person=>sameFriend(person,requested));
+      if(match)await this.openContact(match);
+    }catch{
+      if(this.closed)return;
+      this.list.hidden=false;this.attach();
+      this.retry(this.list,()=>{this.list.remove();this.mount();},tText('notes:remoteAccessUnavailable'));
+    }
+  }
+  retry(box,action,message){
+    box.innerHTML=`<p class="hint">${esc(message)}</p><button class="secondary compact" data-retry-remote>${tHtml("notes:retryAccess")}</button>`;
+    $('[data-retry-remote]',box).onclick=action;
   }
   drawList(){
-    if(this.closed||!this.list?.isConnected)return;
-    this.list.hidden=!this.people?.length;
-    if(this.list.hidden){this.list.replaceChildren();return;}
-    this.list.innerHTML=`<div class="tree-section-heading"><span class="tree-section-label">${tHtml("federation:otherServers")}</span><button class="icon-btn" data-refresh-remote aria-label="${tHtml("federation:updateSharedNotes")}">↻</button></div>${this.people?.length?this.people.map((person,index)=>`<button class="favorite-page" data-remote-contact="${index}"><span class="tree-page-icon">↗</span><span class="tree-page-title">${esc(person.display_name||person.login||person.actor_id)}</span></button>`).join(''):`<p class="hint">${tHtml("federation:addAFriendFromAnotherServerInThe")}</p>`}<div data-remote-catalog></div>`;
-    $('[data-refresh-remote]',this.list).onclick=()=>this.contact?this.openContact(this.contact):this.mountRefresh();
-    this.list.querySelectorAll('[data-remote-contact]').forEach(button=>button.onclick=()=>this.openContact(this.people[Number(button.dataset.remoteContact)]));
-    if(this.catalog)this.drawCatalog();
+    if(this.closed)return;
+    this.list.hidden=!this.people.length;this.attach();
+    this.list.innerHTML=this.people.map((person,index)=>{
+      const selected=sameFriend(person,this.browsing);
+      return `<button class="favorite-page" data-remote-contact="${index}" aria-expanded="${selected}">
+        <span class="tree-page-icon">${selected?'▾':'▸'}</span>
+        <span class="tree-note-info"><span class="tree-page-title">${esc(person.nickname||person.display_name||person.login||person.actor_id)}</span><small title="${esc(externalLabel(person))}">${esc(externalLabel(person))}</small></span>
+      </button>${selected?`<div class="tree-section-heading"><span class="tree-section-label">${tHtml('federation:sharedNotes')}</span><button class="icon-btn" data-refresh-remote aria-label="${tHtml("federation:updateSharedNotes")}">↻</button></div><div data-remote-catalog></div>`:''}`;
+    }).join('');
+    this.list.querySelectorAll('[data-remote-contact]').forEach(button=>button.onclick=()=>{
+      const person=this.people[Number(button.dataset.remoteContact)];
+      if(sameFriend(this.browsing,person)){this.browsing=null;this.drawList();}
+      else this.openContact(person);
+    });
+    const refresh=$('[data-refresh-remote]',this.list);
+    if(refresh)refresh.onclick=()=>this.openContact(this.browsing);
   }
-  async mountRefresh(){try{this.people=(await contacts(this.ctx)).filter(person=>person.status==='accepted');this.drawList();}catch(error){this.ctx.toast(error.message);}}
   async openContact(contact){
-    this.contact=contact;const box=$('[data-remote-catalog]',this.list);box.innerHTML=`<p class="hint">${tHtml("federation:loadingSharedPages")}</p>`;
-    try{const result=await operate(this.ctx,contact.peer_id,contact.actor_id,'catalog',{});if(this.closed||this.contact!==contact)return;this.catalog=result.notes||[];this.drawCatalog();}
-    catch(error){if(box.isConnected)box.innerHTML=`<p class="hint">${esc(error.message)}</p>`;}
+    // Browsing another friend's tree must never redirect an active editor's writes.
+    if(this.closed||!contact)return;
+    this.browsing=contact;this.drawList();
+    const box=$('[data-remote-catalog]',this.list);
+    if(!box)return;
+    box.innerHTML=`<p class="hint">${tHtml("federation:loadingSharedPages")}</p>`;
+    const current=()=>!this.closed&&this.list.contains(box)&&this.ctx.state.me?.id===this.uid;
+    try{
+      const result=await operate(this.ctx,contact.peer_id,contact.actor_id,'catalog',{});
+      if(!current())return;
+      const catalog=result.notes||[];
+      if(sameFriend(this.contact,contact))this.catalog=catalog;
+      this.drawCatalog(box,contact,catalog);
+    }catch(error){if(current())this.retry(box,()=>this.openContact(contact),error.message);}
   }
-  drawCatalog(){
-    const box=$('[data-remote-catalog]',this.list);if(!box)return;
-    const render=(item,depth=0,seen=new Set())=>{const id=noteId(item);if(seen.has(id)||depth>30)return '';const chain=new Set(seen).add(id);return `<button class="favorite-page" data-remote-note="${esc(id)}" style="padding-left:${.6+depth*.8}rem"><span class="tree-page-icon">${esc(item.icon?.startsWith('image:')?'📄':item.icon||'📄')}</span><span class="tree-page-title">${esc(item.title||tText("federation:untitled"))}</span></button>`+this.catalog.filter(child=>!child.database_id&&child.parent_id===id).map(child=>render(child,depth+1,chain)).join('');};
-    box.innerHTML=this.catalog?.length?this.catalog.filter(item=>!item.database_id&&(!item.parent_id||!this.catalog.some(parent=>noteId(parent)===item.parent_id))).map(item=>render(item)).join(''):`<p class="hint">${tHtml("federation:yourFriendHasNotYetGrantedYouAccess")}</p>`;
-    box.querySelectorAll('[data-remote-note]').forEach(button=>button.onclick=()=>this.open(this.contact,this.catalog.find(item=>noteId(item)===button.dataset.remoteNote)));
+  drawCatalog(box,contact,catalog){
+    const render=(item,depth=0,seen=new Set())=>{const id=noteId(item);if(seen.has(id)||depth>30)return '';const chain=new Set(seen).add(id);return `<button class="favorite-page" data-remote-note="${esc(id)}" style="padding-left:${.6+depth*.8}rem"><span class="tree-page-icon">${esc(item.icon?.startsWith('image:')?'📄':item.icon||'📄')}</span><span class="tree-page-title">${esc(item.title||tText("federation:untitled"))}</span></button>`+catalog.filter(child=>!child.database_id&&child.parent_id===id).map(child=>render(child,depth+1,chain)).join('');};
+    box.innerHTML=catalog?.length?catalog.filter(item=>!item.database_id&&(!item.parent_id||!catalog.some(parent=>noteId(parent)===item.parent_id))).map(item=>render(item)).join(''):`<p class="hint">${tHtml("federation:yourFriendHasNotYetGrantedYouAccess")}</p>`;
+    box.querySelectorAll('[data-remote-note]').forEach(button=>button.onclick=()=>this.open(contact,catalog.find(item=>noteId(item)===button.dataset.remoteNote),catalog));
   }
-  async open(contact,summary){
+  async open(contact,summary,catalog=this.catalog){
     if(!summary||!await this.workspace.flush())return;
     await this.workspace.releaseLease(true);this.workspace.discardDraft();this.workspace.vault?.destroy();this.workspace.vault=null;this.workspace.live?.destroy();this.workspace.live=null;this.workspace.handle?.destroy();this.workspace.handle=null;this.workspace.database?.destroy();this.workspace.database=null;this.workspace.discussions?.destroy();clearInterval(this.workspace.readTimer);clearTimeout(this.workspace.timer);clearTimeout(this.workspace.maxSaveTimer);
-    this.close();this.active=true;this.contact=contact;this.summary=summary;this.workspace.page=null;this.ctx.state.selected=null;this.ctx.state.notesList=false;this.ctx.state.dirty=false;
+    this.close();this.active=true;this.contact=contact;this.catalog=catalog;this.summary=summary;this.workspace.page=null;this.ctx.state.selected=null;this.ctx.state.notesList=false;this.ctx.state.dirty=false;
     const token=++this.sequence;this.key=contact.peer_id+':'+noteId(summary);const host=$('#notion-page',this.workspace.host);host.innerHTML=`<p class="muted">${tHtml("federation:openingSharedPage")}</p>`;
     history.replaceState({},'','/');if(this.workspace.narrowSidebar.matches)this.workspace.sidebar(false);
     let saved;try{saved=await loadDraft(this.ctx,this.key);}catch(error){this.ctx.toast(error.message);}
@@ -58,7 +101,7 @@ export class FederatedNotes {
       this.doc=new Y.Doc();Y.applyUpdate(this.doc,unbase64(page.state),'remote');
       if(saved){if(saved.epoch!==page.epoch){this.doc.destroy();this.doc=new Y.Doc();Y.applyUpdate(this.doc,unbase64(saved.state),'remote');this.page=saved.page;this.epoch=saved.epoch;this.pending=(saved.pending||[]).map(item=>({eventId:item.eventId,update:unbase64(item.update)}));this.ctx.state.dirty=!!this.pending.length;this.drawPage();this.fail(new Error(tText("federation:theServerHasRestoredADifferentVersionOf")),true);return;}else{Y.applyUpdate(this.doc,unbase64(saved.state),'remote');this.pending=(saved.pending||[]).map(item=>({eventId:item.eventId,update:unbase64(item.update)}));this.ctx.state.dirty=this.pending.length>0;}}
       this.drawPage();this.observe();this.schedulePoll();if(this.pending.length)this.flush();
-    }catch(error){if(!this.current(token))return;if(saved){this.page=saved.page;this.epoch=saved.epoch;if(saved.database_title!==undefined){this.drawPage();$('#page-title',host).value=saved.database_title;this.databaseTitleDirty=true;this.ctx.state.dirty=true;this.fail(error,true);return;}this.doc=new Y.Doc();Y.applyUpdate(this.doc,unbase64(saved.state),'remote');this.pending=(saved.pending||[]).map(item=>({eventId:item.eventId,update:unbase64(item.update)}));this.ctx.state.dirty=!!this.pending.length;this.drawPage();this.fail(error,true);}else{host.innerHTML=`<div class="federation-remote-error"><h2>${tHtml("federation:pageNotAvailable")}</h2><p>${esc(error.message)}</p><button class="secondary" data-remote-back>${tHtml("federation:toSharedNotes")}</button></div>`;$('[data-remote-back]',host).onclick=()=>{this.close();this.workspace.empty();};}}
+    }catch(error){if(!this.current(token))return;if(saved){this.page=saved.page;this.epoch=saved.epoch;if(saved.database_title!==undefined){this.drawPage();$('#page-title',host).value=saved.database_title;this.databaseTitleDirty=true;this.ctx.state.dirty=true;this.fail(error,true);return;}this.doc=new Y.Doc();Y.applyUpdate(this.doc,unbase64(saved.state),'remote');this.pending=(saved.pending||[]).map(item=>({eventId:item.eventId,update:unbase64(item.update)}));this.ctx.state.dirty=!!this.pending.length;this.drawPage();this.fail(error,true);}else{host.innerHTML=`<div class="federation-remote-error"><h2>${tHtml("federation:pageNotAvailable")}</h2><p>${esc(error.message)}</p><button class="secondary" data-remote-retry>${tHtml("notes:retryAccess")}</button><button class="secondary" data-remote-back>${tHtml("federation:toSharedNotes")}</button></div>`;$('[data-remote-retry]',host).onclick=()=>this.open(contact,summary,catalog);$('[data-remote-back]',host).onclick=()=>{this.close();this.workspace.empty();};}}
   }
   current(sequence){return !this.closed&&this.active&&sequence===this.sequence&&this.ctx.state.me?.id===this.uid;}
   request(operation,payload,options){return operate(this.ctx,this.contact.peer_id,this.contact.actor_id,operation,payload,options);}

@@ -139,7 +139,6 @@ class NotesWorkspace {
     this.ctx.api('/secret-vault').then(status=>{if(!this.disposed){this.vaultEnabled=status.enabled;this.tree();}}).catch(error=>this.ctx.toast(error.message));
     this.tree();
     this.remote=new FederatedNotes(this,this.ctx);this.remote.mount();
-    const sharedChanged=async event=>{if(this.page?.id!==event.detail?.noteId)return;if(await this.flush())await this.open(this.page.id,false);};document.addEventListener('drg-federation-grants-change',sharedChanged);this.cleanups.push(()=>document.removeEventListener('drg-federation-grants-change',sharedChanged));
     const page = this.state.notes.find((n) => n.id === this.state.selected || n.navigation_aliases?.includes(this.state.selected));
     if(page&&location.pathname==='/page/'+page.id+'/history'){this.page={...page};this.history(false);}
     else if (page&&(!mobileApp()||!this.state.notesList)) this.open(page.id, false);
@@ -174,13 +173,24 @@ class NotesWorkspace {
       if(old&&old.version>note.version&&JSON.stringify(old.navigation_aliases||[])===JSON.stringify(note.navigation_aliases||[]))return old;
       // A new metadata revision cannot certify the cached document body.
       if(old&&old.version!==note.version&&!Object.hasOwn(note,'body'))return note;
-      return {...old,...note};
+      // Catalog entries omit access metadata again when the last invitation
+      // is removed. Do not retain it alongside a cached document body.
+      const merged={...old,...note};
+      for(const field of ['shared_personal','participants','external','owner']){
+        if(!Object.hasOwn(note,field))delete merged[field];
+      }
+      return merged;
     });
     for(const draft of previous.filter(n=>n.isDraft&&!merged.some(item=>item.id===n.id)))merged.push(draft);
     if(JSON.stringify(merged)===JSON.stringify(previous)&&JSON.stringify(spaces)===JSON.stringify(this.state.spaces))return;
     this.state.notes=merged;this.state.spaces=spaces;
     const latest=merged.find(n=>n.id===this.page?.id || n.navigation_aliases?.includes(this.page?.id));
-    if(latest){this.page.participants=latest.participants;this.page.external=latest.external;}
+    if(latest){
+      this.page.participants=latest.participants;this.page.external=latest.external;
+      this.page.shared_personal=latest.shared_personal;
+      const button=$('#page-participants',this.host);
+      if(button)button.hidden=!latest.space_id&&!latest.shared_personal;
+    }
     if(latest?.notion_sync&&this.page?.notion_sync&&this.state.dirty&&JSON.stringify(latest.notion_sync)!==JSON.stringify(this.page.notion_sync)){
       this.page.notion_sync=latest.notion_sync;
       this.showNotionSource(this.page);
@@ -194,6 +204,17 @@ class NotesWorkspace {
     const focusType=focused?.dataset.openPage?'data-open-page':'data-expand';
     this.tree();sidebar.scrollTop=scroll;
     if(focusId)[...this.host.querySelectorAll('['+focusType+']')].find(el=>el.getAttribute(focusType)===focusId)?.focus({preventScroll:true});
+  }
+  sharePage(page){
+    if(!page||page.isDraft)return;
+    return permissionsDialog(page,this.ctx,async()=>{
+      await this.refresh();
+      if(this.disposed||this.page?.id!==page.id)return;
+      const latest=this.state.notes.find(note=>note.id===page.id);
+      if(latest?.federation_shared&&!this.page.federation_shared&&await this.flush()&&this.page?.id===page.id){
+        await this.open(page.id,false);
+      }
+    });
   }
   participantAvatars(page){
     const members=page.participants||(this.state.spaces||[]).find(s=>s.id===page.space_id)?.members||[];
@@ -213,9 +234,9 @@ class NotesWorkspace {
   }
   async createInScope(scope){
     if(scope!=='shared')return this.newPage(null,templates[0],scope);
-    const friends=(this.state.spaces||[]).filter(s=>s.kind==='friends');
-    const el=this.ctx.modal(`<h2>${tHtml("notes:mainPage")}</h2><p class="hint">${tHtml("notes:youWillBeTheOwnerOfThePage")}</p>${friends.length?friends.map(s=>`<button class="sidebar-share-choice" data-create-shared="${esc(s.id)}">${personAvatar(s.members.find(m=>m.id!==this.state.me.id))}<span>${esc(s.name)}</span></button>`).join(''):`<p>${tHtml("notes:firstAddTheFriendInTheCommunicationSettings")}</p>`}`);
-    el.querySelectorAll('[data-create-shared]').forEach(b=>b.onclick=()=>{$('.modal-close',el).click();this.newPage(null,templates[0],b.dataset.createShared);});
+    const previous=this.page;
+    await this.newPage(null,templates[0],'private');
+    if(this.page!==previous&&this.page?.isDraft&&await this.persistDraft())this.sharePage(this.page);
   }
   sidebar(open) {
     if(mobileApp()){
@@ -311,23 +332,28 @@ class NotesWorkspace {
     const scope=this.workspaceScope(),friends=new Set((this.state.spaces||[]).filter(s=>s.kind==='friends').map(s=>s.id));
     const notes=this.state.notes.filter(n=>scope==='private'?(!n.space_id||friends.has(n.space_id)||n.external):n.space_id===scope);
     const linked=n=>!!n?.notion_sync&&n.notion_sync.status!=='detached';
+    const isShared=n=>scope==='private'&&!!(n.space_id||n.shared_personal);
     const row = (n, depth = 0) => {
-      const children = notes.filter((x) => x.parent_id === n.id);
+      const children = notes.filter(x=>x.parent_id===n.id&&isShared(x)===isShared(n));
+      const guest=n.shared_personal&&!n.manage;
+      const title=`<span class="tree-page-title">${esc(n.title)}</span>`;
+      const source=(n.owner?.id===this.state.me.id||n.shared_personal&&n.manage)?tText('notes:sharedByMe'):n.owner?tText('notes:sharedBy',{value0:personName(n.owner)}):tText('notes:sharedWorkspace');
       const expanded = this.expanded.has(n.id);
-      return `<div class="page-tree-row ${this.page?.id === n.id ? "selected" : ""}" data-tree-row="${esc(n.id)}" draggable="true" style="--depth:${depth}"><button class="tree-toggle" data-expand="${esc(n.id)}" aria-label="${tHtml("notes:subpages", {value0:(esc(n.title))})}" ${children.length ? `aria-expanded="${expanded}"` : "disabled"}>${children.length ? (expanded ? "▾" : "▸") : "·"}</button><button class="tree-open" data-open-page="${esc(n.id)}"><span class="tree-page-icon">${pageIcon(n)}</span><span class="tree-page-title">${esc(n.title)}</span></button>${n.space_id&&n.owner?`<span class="tree-page-owner" title="${tHtml("notes:owner2", {value0:(esc(personName(n.owner)))})}">${personAvatar(n.owner)}</span>`:""}<button class="tree-add" data-add-child="${esc(n.id)}" aria-label="${tHtml("notes:createASubpage", {value0:(esc(n.title))})}">＋</button></div>${expanded ? children.map((x) => row(x, depth + 1)).join("") : ""}`;
+      return `<div class="page-tree-row ${this.page?.id === n.id ? "selected" : ""}" data-tree-row="${esc(n.id)}" draggable="${!guest}" style="--depth:${depth}"><button class="tree-toggle" data-expand="${esc(n.id)}" aria-label="${tHtml("notes:subpages", {value0:(esc(n.title))})}" ${children.length ? `aria-expanded="${expanded}"` : "disabled"}>${children.length ? (expanded ? "▾" : "▸") : "·"}</button><button class="tree-open" data-open-page="${esc(n.id)}"><span class="tree-page-icon">${pageIcon(n)}</span>${isShared(n)?`<span class="tree-note-info">${title}<small>${esc(source)}</small></span>`:title}</button>${(isShared(n)||n.space_id)&&n.owner?`<span class="tree-page-owner" title="${tHtml("notes:owner2", {value0:(esc(personName(n.owner)))})}">${personAvatar(n.owner)}</span>`:""}<button ${n.role&&n.role!=="editor"?"hidden disabled":""} class="tree-add" data-add-child="${esc(n.id)}" aria-label="${tHtml("notes:createASubpage", {value0:(esc(n.title))})}">＋</button></div>${expanded ? children.map((x) => row(x, depth + 1)).join("") : ""}`;
     };
     const simple=n=>`<button class="favorite-page" data-open-page="${esc(n.id)}"><span class="tree-page-icon">${pageIcon(n)}</span><span class="tree-page-title">${esc(n.title)}</span></button>`;
     const section=(key,items,sectionScope)=>`<section class="notes-tree-section" data-sidebar-section="${key}"><div class="tree-section-heading"><span class="tree-section-label">${scope!=='private'&&key==='private'?tText("notes:pages"):sidebarSections[key]}</span>${['private','shared'].includes(key)?`<button class="icon-btn" data-create-scope="${esc(sectionScope)}" aria-label="${tHtml("notes:addPage", {value0:(key==='shared'?tText("notes:shared"):scope==='private'?tText("notes:personal"):tText("notes:family"))})}">＋</button>`:''}</div>${items}</section>`;
-    const roots=items=>items.filter(n=>!n.parent_id||!notes.some(parent=>parent.id===n.parent_id)).map(n=>row(n)).join('');
+    const roots=items=>items.filter(n=>!n.parent_id||!items.some(parent=>parent.id===n.parent_id)).map(n=>row(n)).join('');
     const sections={
       favorites:()=>{const items=notes.filter(n=>n.favorite),secret=scope==='private'&&this.vaultEnabled&&!this.sidebarConfig.hidden.includes('secret')?(this.secretItems||[]).filter(n=>n.favorite):[];return items.length||secret.length?section('favorites',items.map(simple).join('')+secret.map(n=>`<button class="favorite-page" data-secret-page="${esc(n.id)}"><span class="tree-page-icon">${vaultTreeIcon(n)}</span><span class="tree-page-title">${esc(n.title)}</span></button>`).join('')):'';},
       recent:()=>section('recent',[...notes].filter(n=>!n.isDraft).sort((a,b)=>b.updated-a.updated).slice(0,8).map(simple).join('')||`<p class="hint">${tHtml("notes:noPagesYet")}</p>`),
-      shared:()=>scope==='private'?section('shared',roots(notes.filter(n=>n.space_id))||`<p class="hint">${tHtml("notes:commonPagesWithFriendsWillAppearHere")}</p>`,'shared'):'',
-      private:()=>section('private',`<div class="tree-root-drop" data-root-scope="${esc(scope)}" data-root-position="first"></div>${roots(notes.filter(n=>scope!=='private'||!n.space_id))||`<p class="hint">${tHtml("notes:noPages")}</p>`}<div class="tree-end-drop" data-root-scope="${esc(scope)}" aria-label="${tHtml("notes:moveToTheEndOfTheList")}"></div>`,scope),
+      shared:()=>scope==='private'?section('shared',roots(notes.filter(isShared))||`<p class="hint" data-shared-empty>${tHtml("notes:commonPagesWithFriendsWillAppearHere")}</p>`,'shared'):'',
+      private:()=>section('private',`<div class="tree-root-drop" data-root-scope="${esc(scope)}" data-root-position="first"></div>${roots(notes.filter(n=>!isShared(n)))||`<p class="hint">${tHtml("notes:noPages")}</p>`}<div class="tree-end-drop" data-root-scope="${esc(scope)}" aria-label="${tHtml("notes:moveToTheEndOfTheList")}"></div>`,scope),
     };
     $('#page-tree',this.host).innerHTML=search
       ? (this.searching?`<p class="hint">${tHtml("notes:searchingForNotes")}</p>`:this.searchError?`<p class="hint">${esc(this.searchError)}</p>`:`<div class="tree-section-label">${tHtml("notes:found", {value0:(this.searchTotal||0)})}</div>${(this.searchResults||[]).map(n=>`<button class="note-search-result ${this.page?.id===n.id?'selected':''}" data-open-page="${esc(n.id)}"><strong>${pageIcon(n)} ${esc(n.title)}</strong><span>${esc(n.excerpt||tText("notes:withoutText"))}</span></button>`).join('')||`<p class="hint">${tHtml("notes:nothingFoundTryOtherWords")}</p>`}${this.searchTotal>100?`<p class="hint">${tHtml("notes:showingTheFirst100ResultsRefineYourQuery")}</p>`:''}`)
       : this.sidebarConfig.order.filter(key=>!this.sidebarConfig.hidden.includes(key)).map(key=>sections[key]?.()||'').join('');
+    this.remote?.attach();
     if(this.vaultEnabled&&scope==='private'&&!this.sidebarConfig.hidden.includes('secret')){
       const secretRow=(item,depth=0)=>{const children=(this.secretItems||[]).filter(x=>x.parent_id===item.id),expanded=this.secretExpanded.has(item.id);return `<div class="page-tree-row ${this.vault?.note?.id===item.id?'selected':''}" data-secret-row="${esc(item.id)}" style="--depth:${depth}"><button class="tree-toggle" data-secret-expand="${esc(item.id)}" aria-label="${tHtml("notes:subpages", {value0:(esc(item.title))})}" ${children.length?`aria-expanded="${expanded}"`:'disabled'}>${children.length?(expanded?'▾':'▸'):'·'}</button><button class="tree-open" data-secret-page="${esc(item.id)}"><span class="tree-page-icon">${vaultTreeIcon(item)}</span><span class="tree-page-title">${esc(item.title)}</span></button><button class="tree-add" data-secret-add="${esc(item.id)}" aria-label="${tHtml("notes:createASecretSubpage", {value0:(esc(item.title))})}">＋</button></div>${expanded?children.map(x=>secretRow(x,depth+1)).join(''):''}`;};
       const content=this.secretItems?(this.secretItems.filter(x=>!x.parent_id).map(x=>secretRow(x)).join('')||`<p class="hint">${tHtml("notes:noSecretPages")}</p>`):'';
@@ -658,7 +684,7 @@ class NotesWorkspace {
     );
     $("#notion-page", this.host).classList.toggle("has-cover", !!page.cover);
     $("#notion-page", this.host).innerHTML =
-      pageLayout(page,{breadcrumbs:this.breadcrumbs(),participants:page.space_id?this.participantAvatars(page):''});
+      pageLayout(page,{breadcrumbs:this.breadcrumbs(),participants:(page.space_id||page.shared_personal)?this.participantAvatars(page):''});
     if(!this.canAssist(page))this.closeAssistant?.();
     if(this.canAssist(page)){
       const button=document.createElement('button');button.type='button';button.className='icon-btn notes-ai-entry';button.id='note-ai';
@@ -673,7 +699,7 @@ class NotesWorkspace {
     }
     if(page.kind==='database'){const heading=document.createElement('div');heading.className='database-page-heading';const title=$('#page-title',this.host);title.before(heading);heading.append($('#change-icon',this.host),title);}
     this.viewPreferences=readPageView(this.state.me?.id,page.id);
-    const participants=$('#page-participants',this.host);if(participants)participants.onclick=()=>permissionsDialog(page,this.ctx,()=>this.refresh());
+    const participants=$('#page-participants',this.host);if(participants)participants.onclick=()=>this.sharePage(page);
     applyPageView($('#notion-page',this.host),this.viewPreferences);
     $('#note-lock',this.host)?.addEventListener('click',()=>this.unlockDialog());
     $('#favorite-page',this.host).onclick=()=>this.meta({favorite:!this.page.favorite});
@@ -704,7 +730,7 @@ class NotesWorkspace {
       $('.editor-help',this.host).textContent=page.locked?tText("notes:finalPageIsLockedClickTheLockTo"):tText("notes:pageIsReadOnly");
       if(page.kind==='database'){$('#block-editor',this.host).hidden=!(page.blocks?.length||page.body);this.database=mountDatabase($('#database-container',this.host),readonly?{...page,role:'viewer'}:page,this.ctx,()=>this.refresh());}
       if(page.space_id)$('#live-presence',this.host).textContent=tText("notes:updatingEvery5Seconds", {value0:(page.role==='viewer'?tText("notes:readOnly"):tText("notes:viewAndComments"))});
-      $('#share-page',this.host).onclick=()=>this.ctx.sharePanel(page.id,{database:page.kind==='database'});
+      $('#share-page',this.host).onclick=()=>this.sharePage(page);
       if(!page.notion_sync)this.readTimer=setInterval(async()=>{try{const latest=await this.ctx.api('/notes/'+page.id);if(this.disposed||this.page?.id!==page.id)return;if(latest.role!==page.role||latest.locked!==page.locked||latest.unlock_until!==page.unlock_until){await this.refresh();await this.open(page.id,false);return;}if(latest.version!==this.page.version){this.page=latest;$('#page-title',this.host).value=latest.title;if(latest.kind!=='database'){this.handle?.destroy();this.handle=mountBlockEditor($('#block-editor',this.host),latest,{readOnly:true,getPage:id=>this.state.notes.find(n=>n.id===id),openPage:id=>this.open(id)});}}}catch(e){clearInterval(this.readTimer);this.ctx.toast(e.message);}},5000);
       this.host.querySelectorAll('[data-crumb]').forEach(b=>b.onclick=()=>this.open(b.dataset.crumb));
       this.revealLinkedBlock();return;
@@ -716,7 +742,7 @@ class NotesWorkspace {
       if(page.space_id)$('#live-presence',this.host).textContent=tText("notes:mainDatabaseUpdatingEvery5Seconds");
       this.database=mountDatabase($('#database-container',this.host),readonly?{...page,role:'viewer'}:page,this.ctx,()=>this.refresh());
       $('#page-title',this.host).oninput=()=>this.changed();
-      $('#share-page',this.host).onclick=async()=>{if(await this.flushDatabase())this.ctx.sharePanel(page.id,{database:true});};
+      $('#share-page',this.host).onclick=async()=>{if(await this.flushDatabase())this.sharePage(page);};
 
       $('#favorite-page',this.host).onclick=()=>this.meta({favorite:!this.page.favorite});$('#page-actions',this.host).onclick=()=>this.actions();$('#change-icon',this.host).onclick=()=>this.iconPicker();$('#change-cover',this.host).onclick=()=>this.coverPicker();
       this.host.querySelectorAll('[data-crumb]').forEach(b=>b.onclick=()=>this.open(b.dataset.crumb));return;
@@ -832,7 +858,7 @@ class NotesWorkspace {
         if(this.sourceDirty){this.handle.replaceMarkdown($("#markdown-source",this.host).value);this.sourceDirty=false;}
         this.changed();
       }
-      if (await this.persistDraft() && await this.flush()) this.ctx.sharePanel(this.page.id);
+      if (await this.persistDraft() && await this.flush()) this.sharePage(this.page);
     };
     $("#share-page", this.host).disabled=false;
     $("#favorite-page", this.host).onclick = () =>
@@ -996,7 +1022,7 @@ class NotesWorkspace {
     this.closeContext?.();
     const note=this.state.notes.find(n=>n.id===id);if(!note)return;
     const menu=document.createElement('div');menu.className='page-context-menu';menu.setAttribute('role','menu');
-    const editable=note.role==='editor'&&(!note.locked||note.unlock_until);
+    const editable=note.role==='editor'&&(!note.shared_personal||note.manage)&&(!note.locked||note.unlock_until);
     menu.innerHTML=`<button role="menuitem" data-context="open">${tHtml("notes:open2")}</button>${!note.isDraft?'<button role="menuitem" data-context="favorite">'+(note.favorite?tText("notes:removeFromFavorites"):tText("notes:addToFavorites"))+'</button>':''}${editable?`<button role="menuitem" class="danger" data-context="trash">${tHtml("notes:deleteToTrash")}</button>`:''}`;
     document.body.append(menu);menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
     const outside=e=>{if(!menu.contains(e.target))close();},keys=e=>{if(e.key==='Escape'){close();}if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const items=[...menu.querySelectorAll('button')],i=items.indexOf(document.activeElement);items[(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}};
@@ -1150,7 +1176,7 @@ class NotesWorkspace {
       if(!(await this.flush())||this.page?.id!==page.id)return;
       if(action==='trash'&&this.page.isDraft)return this.removePage(this.page.id);
       if(!(await this.persistDraft()))return;
-      if(action==='permissions')return permissionsDialog(this.page,this.ctx,()=>this.refresh());
+      if(action==='permissions')return this.sharePage(this.page);
       if(action==='lock'){
         if(this.page.locked)return this.unlockDialog();
         await this.ctx.api('/notes/'+this.page.id+'/lock','POST',{mode:'lock'});await this.refresh();return this.open(this.page.id,false);
@@ -1327,7 +1353,10 @@ class NotesWorkspace {
       if(!source||!(await this.flush())||this.page?.id!==source.id||!(await this.persistDraft()))return;
       const sourceId=this.page.id,scope=this.page.space_id||null,sourceHandle=this.handle;
       const ids=[...new Set(blockIds)];
-      const eligible=note=>note.id!==sourceId&&(note.space_id||null)===scope&&(!note.role||note.role==='editor')&&(!note.locked||note.unlock_until)&&note.kind!=='database'&&!note.isDraft;
+      const owner=note=>note.owner?.id||this.state.me.id;
+      const eligible=note=>note.id!==sourceId&&(note.space_id||null)===scope
+        &&(scope||(!!note.federation_shared===!!source.federation_shared&&owner(note)===owner(source)))
+        &&(!note.role||note.role==='editor')&&(!note.locked||note.unlock_until)&&note.kind!=='database'&&!note.isDraft;
       const targets=this.state.notes.filter(eligible);
       const el=this.ctx.modal(`<h2>${tHtml("notes:moveBlocks")}</h2><p class="hint">${tHtml("notes:blocksWillBeAddedToTheEndOf")}</p><input type="search" id="move-blocks-search" maxlength="200" placeholder="${tHtml("notes:searchingForPage")}" aria-label="${tHtml("notes:searchingForPageForBlocks")}"><div class="page-action-list move-blocks-targets">${targets.map(note=>`<button type="button" data-move-blocks-target="${esc(note.id)}">${pageIcon(note)} ${esc(note.title)}</button>`).join('')}</div><p class="hint" id="move-blocks-empty" ${targets.length?'hidden':''}>${tHtml("notes:noAvailablePagesToMove")}</p><p class="error" role="alert"></p>`);
       const search=$('#move-blocks-search',el);

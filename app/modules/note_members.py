@@ -3,9 +3,10 @@ from app.i18n import message as localized_message
 from pydantic import BaseModel,Field,ConfigDict
 from typing import Literal
 from app.http import Router,Request
-from app.modules.social import note_access
+from app.modules.social import can_publish,note_access
 from app.modules.notion import can_manage,page_role
 from app.note_access import access_index,participants,save_rule
+from app.notion_sync.access import require_writable
 from app.notifications import actor
 from app import workspace_management as management
 
@@ -23,24 +24,23 @@ class Audience(BaseModel):
 def permission_payload(c,n,uid,stamp):
     members=[]
     index=access_index(c);manage=can_manage(c,n,uid)
-    for identity in participants(c,n):
-        if not c.execute('SELECT 1 FROM users WHERE id=?',(identity,)).fetchone():continue
+    for identity in index.participants(n):
         profile=actor(c,identity,stamp)
-        override=c.execute('SELECT role FROM note_permissions WHERE note_id=? AND user_id=?',(n['id'],identity)).fetchone()
-        members.append({**profile,'role':page_role(c,n,identity),'override':override[0] if override else None,'manager':can_manage(c,n,identity),'protected':identity==n['user_id'] and not index.work_space(n['space_id']),'owner':n['user_id']==identity,'sources':index.sources(n,identity) if manage or identity==uid else []})
+        override=index.permissions.get((n['id'],identity)) if n['space_id'] else index.rules.get(n['id'],{}).get(identity)
+        members.append({**profile,'role':page_role(c,n,identity),'override':override,'manager':can_manage(c,n,identity),'protected':identity==n['user_id'] and not index.work_space(n['space_id']),'owner':n['user_id']==identity,'sources':index.sources(n,identity) if manage or identity==uid else []})
     members.sort(key=lambda u:(not u['owner'],u['login']))
     supported=index.kinds.get(n['space_id'])=='family' and uid in index.members.get(n['space_id'],set())
-    return {'role':page_role(c,n,uid),'manage':manage,'members':members,'audience_supported':supported and (management.advanced_available(c,n['space_id']) or index.scope(n)[1] is not None),'has_audience':index.scope(n)[1] is not None,'work_space':index.work_space(n['space_id']),'advanced':management.advanced_available(c,n['space_id']) and index.management.get(n['space_id'],management.default())['advanced']}
+    return {'role':page_role(c,n,uid),'manage':manage,'publish':can_publish(c,n,uid),'members':members,'audience_supported':supported and (management.advanced_available(c,n['space_id']) or index.scope(n)[1] is not None),'has_audience':index.scope(n)[1] is not None,'work_space':index.work_space(n['space_id']),'advanced':management.advanced_available(c,n['space_id']) and index.management.get(n['space_id'],management.default())['advanced']}
 
 def create_note_members_router(db,ready,rate,now,fail):
     r=Router()
     def manageable(c,nid,uid):
         n=note_access(c,nid,uid,fail)
         if not can_manage(c,n,uid):fail(403,localized_message('participantsAreManagedByThePageAdministratorIn'))
-        if not n['space_id']:fail(422,localized_message('addingParticipantsIsAvailableForSharedPages'))
         return n
     def audience_page(c,nid,uid):
         n=manageable(c,nid,uid);index=access_index(c)
+        if not n['space_id']:fail(422,localized_message('addingParticipantsIsAvailableForSharedPages'))
         if index.kinds.get(n['space_id'])!='family' or uid not in index.members.get(n['space_id'],set()):fail(403,localized_message('teamSettingsAreAvailableToThePageAdministrator'))
         return n
     @r.get('/api/notes/{nid}/audience')
@@ -93,29 +93,32 @@ def create_note_members_router(db,ready,rate,now,fail):
     def options(nid:str,request:Request):
         s=ready(request)
         with db() as c:
-            n=manageable(c,nid,s['user_id']);current=participants(c,n)
+            n=manageable(c,nid,s['user_id']);require_writable(c,n,fail)
+            index=access_index(c);current=index.participants(n)
             uid=s['user_id']
-            choices={u['id'] for u in c.execute('SELECT CASE WHEN first_id=? THEN second_id ELSE first_id END AS id FROM friendships WHERE first_id=? OR second_id=?',(uid,uid,uid))}
-            choices.update(access_index(c).members.get(n['space_id'],set()))
+            choices={other for pair in index.friendships if uid in pair for other in pair if other!=uid and index.friends(uid,other)}
+            choices.update(index.members.get(n['space_id'],set()))
             return [actor(c,identity,now()) for identity in sorted(choices-current)]
     @r.post('/api/notes/{nid}/members')
     def invite(nid:str,data:Invitation,request:Request):
         s=ready(request);rate(request,'note-members',40,60,subject=s['user_id'])
         with db() as c:
             c.execute('BEGIN IMMEDIATE');n=manageable(c,nid,s['user_id']);targets=[]
+            require_writable(c,n,fail)
             for login in dict.fromkeys(login.strip().lower() for login in data.logins):
                 if not login or len(login)>40:fail(422,localized_message('enterTheUserSLogin'))
                 user=c.execute('SELECT id FROM users WHERE login=?',(login,)).fetchone()
                 if not user:fail(404,'Пользователь @'+login+' не найден.')
                 if (user['id']==n['user_id'] and not access_index(c).work_space(n['space_id'])) or can_manage(c,n,user['id']):fail(422,localized_message('theOwnerAlreadyHasFullAccess'))
                 targets.append(user['id'])
-            current=participants(c,n)
+            index=access_index(c)
+            current=index.participants(n)
             for uid in targets:
-                if uid not in current and uid not in access_index(c).members.get(n['space_id'],set()) and not c.execute('SELECT 1 FROM friendships WHERE first_id=? AND second_id=?',tuple(sorted((s['user_id'],uid)))).fetchone():
+                if uid not in current and uid not in index.members.get(n['space_id'],set()) and not index.friends(s['user_id'],uid):
                     fail(403,localized_message('youCanOnlyAddFriendsToSharedNotes'))
             from app.workspace_lifecycle import audit
             for uid in targets:
-                audit(c,n['space_id'],s['user_id'],'page_members_changed',{'note_id':nid,'user_id':uid,'after_role':data.role},now())
+                if n['space_id']:audit(c,n['space_id'],s['user_id'],'page_members_changed',{'note_id':nid,'user_id':uid,'after_role':data.role},now())
                 save_rule(c,nid,uid,data.role)
                 c.execute('DELETE FROM note_permissions WHERE note_id=? AND user_id=?',(nid,uid))
         return {'ok':True}
@@ -127,14 +130,19 @@ def create_note_members_router(db,ready,rate,now,fail):
             if (uid==n['user_id'] and not access_index(c).work_space(n['space_id'])) or can_manage(c,n,uid):fail(422,localized_message('thePageOrWorkspaceOwnerCannotBeDeleted'))
             if uid not in participants(c,n):fail(404,localized_message('userNotFound'))
             from app.workspace_lifecycle import audit
-            audit(c,n['space_id'],s['user_id'],'page_members_changed',{'note_id':nid,'user_id':uid,'after_role':'none'},now())
+            if n['space_id']:audit(c,n['space_id'],s['user_id'],'page_members_changed',{'note_id':nid,'user_id':uid,'after_role':'none'},now())
             # Remove explicit grants further down the branch as well, so an
             # already shared child cannot silently keep the removed guest in.
             index=access_index(c)
-            ids=[page['id'] for page in index.pages.values() if any(a['id']==nid for a in index.chain(page))]
+            ids=[page['id'] for page in index.pages.values() if page['space_id']==n['space_id'] and any(a['id']==nid for a in index.chain(page))]
             for identity in ids:
-                save_rule(c,identity,uid,'none' if identity==nid else None)
-                c.execute('DELETE FROM note_permissions WHERE note_id=? AND user_id=?',(identity,uid))
+                # Retain child exclusions if the branch is later shared again.
+                prior=index.rules.get(identity,{}).get(uid)
+                if identity==nid or prior not in (None,'none'):
+                    save_rule(c,identity,uid,'none' if identity==nid else None)
+                if (identity,uid) in index.permissions:
+                    c.execute('DELETE FROM note_permissions WHERE note_id=? AND user_id=?',(identity,uid))
+                if identity not in index.audiences:continue
                 audience=management.get_audience(c,identity)
                 if uid in audience['members']:
                     audience['members'].pop(uid);audience['revision']+=1;management.save_audience(c,identity,audience)

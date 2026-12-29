@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from app.retention import purge_trash,trash_needs_purge
 from app.http import Router, Request,Query
 from app.modules.social import note_access, space_access
-from app.note_access import access_index,participants,profile,visible_rows
+from app.note_access import access_index,participants,profile,visible_rows,personal_shared
 from app.modules.notion import page_role, require_role, can_manage
 from pydantic import BaseModel, Field, field_validator
 
@@ -113,10 +113,21 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         d['federation_shared']=bool(c is not None and not n['space_id'] and collaborative(c,n))
         if c is not None:
             d.update(presentation.assets(c,n,uid))
-            if n['space_id']:
+            local=personal_shared(c,n)
+            if local or n['space_id']:
                 d['owner']=profile(c,n['user_id'],now())
                 d['participants']=[profile(c,identity,now()) for identity in sorted(participants(c,n))]
-                d['external']=uid not in access_index(c).members.get(n['space_id'],set())
+                index=access_index(c)
+                d['external']=uid!=n['user_id'] if local else uid not in index.members.get(n['space_id'],set())
+                if n['parent_id'] and (n['parent_id'] not in index.pages or not index.visible(index.pages[n['parent_id']],uid)):
+                    d['parent_id']=None
+            # A CRDT can outlive the last grant. Only current grants belong in Shared.
+            if local or (not n['space_id'] and d['federation_shared'] and uid==n['user_id']):
+                from app.federation.notes import outbound_note_ids
+                if not local and not hasattr(c,'outbound_note_ids'):
+                    c.outbound_note_ids=outbound_note_ids(c,uid)
+                if local or n['id'] in c.outbound_note_ids:
+                    d['shared_personal']=True
         if catalog:d.pop('body',None);d.pop('blocks',None)
         else:
             d['blocks']=json.loads(d['blocks']) if d['blocks'] is not None else None
@@ -134,9 +145,14 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
     def descendants(c,nid,uid):
         owned(c,nid,uid,True)
         return [r['id'] for r in c.execute('WITH RECURSIVE tree(id) AS (SELECT id FROM notes WHERE id=? UNION SELECT n.id FROM notes n JOIN tree t ON n.parent_id=t.id) SELECT id FROM tree',(nid,))]
+    def require_tree_owner(n,uid):
+        if not n['space_id'] and n['user_id']!=uid:
+            fail(403,localized_message('onlyOwnerCanChangePersonalTree'))
     def parent_ok(c,pid,nid,uid,scope=None):
+        if nid:require_tree_owner(owned(c,nid,uid),uid)
         if pid is None:return
         parent=owned(c,pid,uid)
+        if nid:require_tree_owner(parent,uid)
         if parent['space_id']!=scope:fail(422,localized_message('subpagesMustBeInTheSameWorkspace'))
         if nid and pid in descendants(c,nid,uid):fail(422,localized_message('youCannotPlaceAPageInsideItselfOr'))
     def linked_pages_ok(c,blocks,uid,scope=None):
@@ -185,8 +201,9 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         parent_ok(c,data.parent_id,None,s['user_id'],scope);linked_pages_ok(c,data.blocks,s['user_id'],scope)
         from app.modules.note_files import validate_file_links
         validate_file_links(c,nid,data.body,data.blocks,s['user_id'],fail)
-        position=c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM notes WHERE parent_id IS ? AND space_id IS ? AND (space_id IS NOT NULL OR user_id=?) AND deleted IS NULL',(data.parent_id,scope,s['user_id'])).fetchone()[0]
-        c.execute('INSERT INTO notes(id,user_id,title,body,created,updated,blocks,parent_id,space_id,position) VALUES(?,?,?,?,?,?,?,?,?,?)',(nid,s['user_id'],data.title,data.body,now(),now(),json.dumps(data.blocks) if data.blocks is not None else None,data.parent_id,scope,position))
+        author=parent['user_id'] if data.parent_id and not scope else s['user_id']
+        position=c.execute('SELECT COALESCE(MAX(position),-1)+1 FROM notes WHERE parent_id IS ? AND space_id IS ? AND (space_id IS NOT NULL OR user_id=?) AND deleted IS NULL',(data.parent_id,scope,author)).fetchone()[0]
+        c.execute('INSERT INTO notes(id,user_id,title,body,created,updated,blocks,parent_id,space_id,position) VALUES(?,?,?,?,?,?,?,?,?,?)',(nid,author,data.title,data.body,now(),now(),json.dumps(data.blocks) if data.blocks is not None else None,data.parent_id,scope,position))
         if data.parent_id and c.execute('SELECT 1 FROM note_databases WHERE note_id=?',(data.parent_id,)).fetchone():
             c.execute('INSERT INTO database_records(note_id,database_id,properties) VALUES(?,?,?)',(nid,data.parent_id,'{}'))
         return nid
@@ -321,6 +338,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
                 for target in [shown['id'],*shown.get('navigation_aliases',[])]:
                     if favorite:c.execute('INSERT INTO note_favorites VALUES(?,?,?) ON CONFLICT(note_id,user_id) DO NOTHING',(target,s['user_id'],now()))
                     else:c.execute('DELETE FROM note_favorites WHERE note_id=? AND user_id=?',(target,s['user_id']))
+            if 'position' in fields:require_tree_owner(n,s['user_id'])
             if 'parent_id' in fields:
                 parent_ok(c,fields['parent_id'],nid,s['user_id'],n['space_id'])
                 if fields['parent_id']:require_role(c,owned(c,fields['parent_id'],s['user_id']),s['user_id'],fail,session=s,now=now)
@@ -346,6 +364,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         try:
             with db() as c:
                 c.execute('BEGIN IMMEDIATE');n=owned(c,nid,s['user_id']);require_role(c,n,s['user_id'],fail,session=s,now=now);nodes=descendants(c,nid,s['user_id']);mapping={old:secrets.token_urlsafe(12) for old in nodes}
+                require_tree_owner(n,s['user_id'])
                 for child in nodes:require_role(c,owned(c,child,s['user_id'],True),s['user_id'],fail,session=s,now=now)
                 if n['parent_id']:require_role(c,owned(c,n['parent_id'],s['user_id']),s['user_id'],fail,session=s,now=now)
                 def remap_blocks(items):
@@ -404,7 +423,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
     async def trash_page(nid:str,request:Request):
         s=ready(request);batch=secrets.token_urlsafe(12);events=[]
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');owned(c,nid,s['user_id']);ids=descendants(c,nid,s['user_id'])
+            c.execute('BEGIN IMMEDIATE');require_tree_owner(owned(c,nid,s['user_id']),s['user_id']);ids=descendants(c,nid,s['user_id'])
             for child in ids:require_role(c,owned(c,child,s['user_id'],True),s['user_id'],fail,session=s,now=now)
             from app.note_trash import record
             stamp=now();record(c,[child for child in ids if c.execute('SELECT deleted FROM notes WHERE id=?',(child,)).fetchone()[0] is None],stamp)
@@ -424,6 +443,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         s=ready(request)
         with db() as c:
             c.execute('BEGIN IMMEDIATE');purge_trash(c,now());n=owned(c,nid,s['user_id'],True);require_role(c,n,s['user_id'],fail,session=s,now=now)
+            require_tree_owner(n,s['user_id'])
             if not n['deleted']:fail(409,localized_message('thePageHasAlreadyBeenRestored'))
             batch=n['trash_batch'];ids=descendants(c,nid,s['user_id'])
             for child in ids:require_role(c,owned(c,child,s['user_id'],True),s['user_id'],fail,session=s,now=now)
@@ -446,6 +466,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         s=ready(request)
         with db() as c:
             c.execute('BEGIN IMMEDIATE');purge_trash(c,now());n=owned(c,nid,s['user_id'],True);require_role(c,n,s['user_id'],fail,session=s,now=now)
+            require_tree_owner(n,s['user_id'])
             if not n['deleted']:fail(409,localized_message('firstMoveThePageToTheTrash'))
             children=descendants(c,nid,s['user_id'])
             for child in children:require_role(c,owned(c,child,s['user_id'],True),s['user_id'],fail,session=s,now=now)
@@ -514,4 +535,5 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
     if assistant_admin is not None:
         from app.modules.note_assistant import register
         register(router,db,ready,assistant_admin,rate,now,fail,insert_page)
+    router.serialize_note=serialize
     return router,owned

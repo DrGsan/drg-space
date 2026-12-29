@@ -211,6 +211,7 @@ export function pageActions(page,editable,{secret=false,canDuplicate=editable}={
         ...(editable?[{name:'history',label:tText("notes:versionHistory"),icon:'history',group:'history'}]:[]),
       ]:[]),
     ];
+  if(page.shared_personal&&!page.manage)return actions.filter(action=>!['duplicate','move','trash'].includes(action.name));
   if(!secret)return actions;
   const forbidden=new Set(['copy-link','permissions','lock','history','export']);
   return actions.filter(action=>!forbidden.has(action.name)&&!(action.name==='child'&&page.kind==='database')).map(action=>action.name==='trash'?{...action,label:tText("notes:deletePermanently")}:action).concat([{name:'move-out',label:tText("notes:moveOut"),icon:'move',group:'outside'}]);

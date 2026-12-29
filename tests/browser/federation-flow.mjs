@@ -5,6 +5,7 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {createHmac} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {appSection} from './notes-ui.js';
+import {exchangeCards,befriendPeers,shareWithExternalFriend as share} from './federation-note-sharing.mjs';
 import {federationDatabaseScenario} from './federation-databases.mjs';
 import {federationDatabaseSecurityScenario} from './federation-database-security.mjs';
 
@@ -42,22 +43,16 @@ async function register(name){
   const enrollment=await api(page,'/2fa/enroll','POST',{password});await api(page,'/2fa/confirm','POST',{code:totp(enrollment.secret)});await api(page,'/2fa/activate','POST',{saved_recovery_codes:true});
   await page.reload();await appSection(page,'Люди и группы');await expect(page.locator('[data-own-contact]')).toBeVisible();return page;
 }
-async function card(page){await page.locator('[data-own-contact]').click();const textarea=page.locator('[data-contact-card]');await expect(textarea).toBeVisible();const result=await textarea.inputValue();await page.getByRole('dialog').getByRole('button',{name:'Закрыть',exact:true}).click();return result;}
-async function importCard(page,value){await page.locator('[data-add-contact]').click();await page.locator('[data-contact-import] textarea').fill(value);await page.locator('[data-check-contact]').click();await expect(page.locator('[data-contact-preview]')).toBeVisible();await page.locator('[name=verified]').check();await page.locator('[data-confirm-contact]').click();await expect(page.locator('[data-contact-import]')).toHaveCount(0);await expect(page.locator('[data-federation-person]')).toHaveCount(1);}
-async function refreshPeople(page){await page.locator('#refresh-social').click();await expect(page.locator('[data-federation-person]')).toHaveCount(1);}
 const block=page=>page.locator('[data-id=federation_text] .bn-inline-content').first();
-async function share(page,role){await expect(page.locator('#page-title')).toBeEnabled();await page.locator('#share-page').click();await page.locator('[data-federation-share]').click();await expect(page.locator('[data-grant-person]')).toHaveCount(1);await page.locator('[data-grant-person]').selectOption(role);await expect(page.locator('[data-grant-person]')).toBeEnabled();await page.getByRole('dialog').getByRole('button',{name:'Закрыть',exact:true}).click();}
 async function rtcStats(page){return page.evaluate(async()=>{const pc=window.__federationPeers.at(-1);if(!pc)return null;const report=await pc.getStats(),all=[...report.values()],pair=all.find(item=>item.type==='candidate-pair'&&item.state==='succeeded'&&item.nominated),local=pair&&report.get(pair.localCandidateId),remote=pair&&report.get(pair.remoteCandidateId);return {connection:pc.connectionState,local:local?.candidateType,remote:remote?.candidateType,received:all.filter(item=>item.type==='inbound-rtp'&&item.kind==='audio').reduce((sum,item)=>sum+(item.bytesReceived||0),0),sent:all.filter(item=>item.type==='outbound-rtp'&&item.kind==='audio').reduce((sum,item)=>sum+(item.bytesSent||0),0)};});}
 
 try{
   await mkdir('artifacts',{recursive:true});
   const alice=await register('alice'),bob=await register('bob');
-  const aliceCard=await card(alice),bobCard=await card(bob);
-  await importCard(alice,bobCard);await importCard(bob,aliceCard);
+  await exchangeCards(alice,bob);
   // Browser-generated signing and encryption keys must be nonextractable.
   for(const page of [alice,bob])expect(await page.evaluate(()=>new Promise((resolve,reject)=>{const request=indexedDB.open('drg-federation-devices');request.onsuccess=()=>{const get=request.result.transaction('devices').objectStore('devices').getAll();get.onsuccess=()=>resolve(get.result.every(row=>row.signing.extractable===false&&(row.wrappedEncryption?row.wrappingKey.extractable===false&&!('encryption' in row):row.encryption.extractable===false)));get.onerror=reject;};request.onerror=reject;}))).toBe(true);
-  await alice.locator('[data-federation-invite]').click();await expect(alice.locator('[data-federation-person]')).toContainText('Приглашение отправлено');
-  await refreshPeople(bob);await bob.locator('[data-federation-accept]').click();await expect(bob.locator('[data-federation-person]')).toContainText('В друзьях');await refreshPeople(alice);await expect(alice.locator('[data-federation-person]')).toContainText('В друзьях');
+  await befriendPeers(alice,bob);
   console.log('PASS: actual browser contact exchange, independent confirmation, invitation, acceptance, nonextractable device keys.');
   if(process.env.FEDERATION_DATABASES_ONLY==='1'){
     const fixture=await federationDatabaseScenario({alice,bob,api,share});await federationDatabaseSecurityScenario({alice,bob,api,share,fixture});expect(errors).toEqual([]);

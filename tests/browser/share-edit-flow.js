@@ -10,6 +10,7 @@ export async function shareEditFlow(page,browser){
   await page.waitForURL(/\/page\/[a-zA-Z0-9_-]{16}$/);
   const nid=new URL(page.url()).pathname.split('/')[2];
   await page.getByRole('button',{name:'Поделиться'}).click();
+  await page.locator('.note-access-popover [data-access-publish]').click();
   const modal=()=>page.getByRole('dialog').last();
   await expect(modal().getByRole('combobox',{name:'Права по ссылке',exact:true})).toHaveValue('view');
   await modal().getByRole('combobox',{name:'Права по ссылке',exact:true}).selectOption('edit');

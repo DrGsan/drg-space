@@ -127,13 +127,20 @@ def note_access(c,nid,uid,fail,include_deleted=False):
     if not n or not can_view(c,n,uid) or (n['deleted'] and not include_deleted):fail(404,localized_message('pageNotFound'))
     return n
 
+def can_publish(c,n,uid):
+    # Workspace managers approve publishing. Contacts can publish their own pages.
+    if n['space_id']:
+        from app.note_access import access_index
+        index=access_index(c)
+        if index.kinds.get(n['space_id'])=='family':return index.workspace_manager(n['space_id'],uid)
+    return n['user_id']==uid
+
 def publication_access(c,nid,uid,fail):
     n=note_access(c,nid,uid,fail)
-    if n['space_id']:
-        s=c.execute('SELECT * FROM spaces WHERE id=?',(n['space_id'],)).fetchone()
-        # Workspace managers approve publishing. Either contact can publish their own pages.
-        if s['kind']=='family' and not management.is_manager(c,s['id'],uid):fail(403,localized_message('sharedPagesArePublishedByTheOwnerOr'))
-        if s['kind']=='friends' and n['user_id']!=uid:fail(403,localized_message('thePageCreatorCanPublishASharedPage'))
+    if not can_publish(c,n,uid):
+        from app.note_access import access_index
+        workspace=n['space_id'] and access_index(c).kinds.get(n['space_id'])=='family'
+        fail(403,localized_message('sharedPagesArePublishedByTheOwnerOr' if workspace else 'thePageCreatorCanPublishASharedPage'))
     return n
 
 

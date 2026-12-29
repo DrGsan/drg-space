@@ -137,13 +137,13 @@ def install_routes(service):
 
     @router.get('/api/federation/grants')
     def grants():
+        from .notes import grant_ancestry, managed_grants
         uid = service.local_user()
         note_id = request.args.get('note_id', '')
         with service.state.transaction() as connection:
             with service.application(connection) as database:
                 service.authorized_note(database, note_id, uid)
-            return {'grants': [dict(row) for row in connection.execute(
-                'SELECT peer_id,actor_id,role,revision,active FROM grants WHERE note_id=? AND owner_id=?', (note_id, uid))]}
+                return managed_grants(connection, grant_ancestry(database, note_id), uid)
 
     @router.post('/api/federation/local/prepare')
     def local_prepare():

@@ -12,6 +12,92 @@ from .identity import FederationError
 from .protocol import MAX_BODY_BYTES
 
 
+def outbound_note_ids(c, uid):
+    """Active outgoing shares, including inherited ones, for the sender's sidebar."""
+    c = getattr(c, 'application_connection', c)
+    # Each explicit grant (including a deny) cuts off this recipient's inherited
+    # branch. An explicit allow starts a new branch at the same page instead.
+    rows = c.execute("""
+        WITH RECURSIVE direct(id,parent_id,peer_id,actor_id) AS (
+            SELECT g.note_id,n.parent_id,g.peer_id,g.actor_id FROM federation_grants g
+            JOIN notes n ON n.id=g.note_id
+            JOIN federation_peers p ON p.id=g.peer_id AND p.active=1
+            JOIN federation_contacts f ON f.user_id=g.owner_id AND f.peer_id=g.peer_id
+                AND f.actor_id=g.actor_id AND f.status='accepted'
+            WHERE g.owner_id=? AND g.active=1 AND g.role!='none'
+                AND n.deleted IS NULL AND n.locked=0
+        ), ancestors(id,parent_id,depth) AS (
+            SELECT DISTINCT id,parent_id,1 FROM direct
+            UNION ALL
+            SELECT a.id,n.parent_id,a.depth+1 FROM ancestors a JOIN notes n ON n.id=a.parent_id
+            WHERE a.depth<100 AND n.locked=0 AND n.deleted IS NULL
+        ), shared(id,peer_id,actor_id,depth) AS (
+            SELECT d.id,d.peer_id,d.actor_id,a.depth FROM direct d
+            JOIN ancestors a ON a.id=d.id AND a.parent_id IS NULL
+            UNION ALL
+            SELECT n.id,s.peer_id,s.actor_id,s.depth+1 FROM shared s
+            JOIN notes n ON n.parent_id=s.id
+            LEFT JOIN federation_grants g ON g.note_id=n.id AND g.peer_id=s.peer_id AND g.actor_id=s.actor_id
+            WHERE s.depth<100 AND n.deleted IS NULL AND n.locked=0 AND g.note_id IS NULL
+        ) SELECT DISTINCT id FROM shared
+    """, (uid,))
+    return {row[0] for row in rows}
+
+
+def grant_ancestry(c, note_id):
+    """Mirror the live reader's depth and lock boundaries when managing a grant."""
+    rows = c.execute("""
+        WITH RECURSIVE branch(id,parent_id,locked,deleted,depth) AS (
+            SELECT id,parent_id,locked,deleted,1 FROM notes WHERE id=?
+            UNION ALL
+            SELECT n.id,n.parent_id,n.locked,n.deleted,b.depth+1
+            FROM notes n JOIN branch b ON b.parent_id=n.id WHERE b.depth<100
+        ) SELECT id,parent_id,locked,deleted FROM branch ORDER BY depth
+    """, (note_id,)).fetchall()
+    if not rows or rows[-1]['parent_id'] or any(row['locked'] or row['deleted'] is not None for row in rows):
+        raise FederationError('resource_access_denied')
+    return [row['id'] for row in rows]
+
+
+def managed_grants(connection, ancestry, uid):
+    """Return the existing direct grants plus nearest per-recipient overrides."""
+    placeholders = ','.join('?' for _ in ancestry)
+    by_note = {}
+    for row in connection.execute(
+            f'SELECT note_id,owner_id,peer_id,actor_id,role,revision,active FROM grants WHERE note_id IN ({placeholders})',
+            tuple(ancestry)):
+        by_note.setdefault(row['note_id'], []).append(row)
+    direct, effective, seen = [], [], set()
+    for depth, nid in enumerate(ancestry):
+        for row in by_note.get(nid, ()):
+            recipient = row['peer_id'], row['actor_id']
+            if recipient in seen:
+                continue
+            # A different manager's rule shadows the parent but is private to
+            # that manager. Neither ancestor IDs nor their contacts are public.
+            seen.add(recipient)
+            if row['owner_id'] != uid:
+                continue
+            item = {key: row[key] for key in ('peer_id', 'actor_id', 'role', 'active')}
+            if not depth:
+                direct.append(item | {'revision': row['revision']})
+            effective.append(item | {'inherited': bool(depth)})
+    return {'grants': direct, 'effective_grants': effective}
+
+
+def clear_descendant_grants(connection, note_id, uid, peer_id, actor_id):
+    """Remove grants below a revoked branch, retaining explicit child denials."""
+    connection.execute("""
+        DELETE FROM grants WHERE owner_id=? AND peer_id=? AND actor_id=? AND active=1
+            AND role!='none' AND note_id IN (
+                WITH RECURSIVE children(id) AS (
+                    SELECT id FROM notes WHERE parent_id=?
+                    UNION SELECT n.id FROM notes n JOIN children c ON n.parent_id=c.id
+                ) SELECT id FROM children
+            )
+    """, (uid, peer_id, actor_id, note_id))
+
+
 def collaborative(c, note):
     if note['space_id']:return True
     c=getattr(c,'application_connection',c)
@@ -19,7 +105,8 @@ def collaborative(c, note):
     if shared is None:
         shared={row[0] for row in c.execute("WITH RECURSIVE inherited(id) AS (SELECT g.note_id FROM federation_grants g JOIN notes n ON n.id=g.note_id WHERE g.active=1 AND g.role!='none' AND n.deleted IS NULL UNION SELECT n.id FROM notes n JOIN inherited p ON n.parent_id=p.id WHERE n.deleted IS NULL) SELECT id FROM inherited UNION SELECT note_id FROM collaborative_docs")}
         if hasattr(c,'__dict__'):c.federation_collaborative_ids=shared
-    return note['id'] in shared
+    from app.note_access import personal_shared
+    return note['id'] in shared or personal_shared(c,note)
 
 
 def ensure_document(c, note, fail, stamp):

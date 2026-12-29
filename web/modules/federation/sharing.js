@@ -1,13 +1,24 @@
-import {tText,tHtml} from "../../core/i18n.js";
-import {$,esc} from '../../core/ui.js';
-import {contacts,ensureDevice} from './client.js';
-import {externalLabel} from './labels.js';
-export async function federationSharingDialog(ctx,noteId){
-  const dialog=ctx.modal(`<h2>${tHtml("federation:friendsFromOtherServers")}</h2><p class="muted" data-federation-grants>${tHtml("federation:loadingAccess")}</p>`);
-  try{
-    await ensureDevice(ctx);const people=(await contacts(ctx)).filter(person=>person.status==='accepted'),result=await ctx.api('/federation/grants?note_id='+encodeURIComponent(noteId));if(!dialog.isConnected)return;
-    const body=$('[data-federation-grants]',dialog),section=document.createElement('div');section.className='federation-access-list';body.replaceWith(section);
-    section.innerHTML=`<p class="hint">${tHtml("federation:thePageRemainsOnYourServerChooseThe")}</p>${people.length?people.map((person,index)=>{const grant=result.grants.find(item=>item.peer_id===person.peer_id&&item.actor_id===person.actor_id);return `<label class="federation-access-row"><span><strong>${esc(person.nickname||person.display_name||person.login||person.actor_id)}</strong><small class="federation-remote-source">${esc(externalLabel(person))}</small></span><select data-grant-person="${index}" aria-label="${tHtml("federation:accessFor", {value0:(esc(person.display_name||person.actor_id))})}"><option value="none" ${!grant?.active||grant.role==='none'?'selected':''}>${tHtml("federation:noAccess")}</option><option value="viewer" ${grant?.active&&grant.role==='viewer'?'selected':''}>${tHtml("federation:readOnly2")}</option><option value="editor" ${grant?.active&&grant.role==='editor'?'selected':''}>${tHtml("federation:editing")}</option></select></label>`;}).join(''):`<p>${tHtml("federation:firstAddYourFriendFromAnotherServerIn")}</p>`}<p class="error" data-grant-error role="alert"></p>`;
-    section.querySelectorAll('[data-grant-person]').forEach(select=>select.onchange=async()=>{select.disabled=true;const person=people[Number(select.dataset.grantPerson)];try{await ctx.api('/federation/grants','POST',{note_id:noteId,peer_id:person.peer_id,actor_id:person.actor_id,role:select.value});ctx.state.notes=await ctx.api('/notes');document.dispatchEvent(new CustomEvent('drg-federation-grants-change',{detail:{noteId}}));ctx.toast(select.value==='none'?tText("federation:accessRevoked"):tText("federation:permissionsSaved"));}catch(error){$('[data-grant-error]',section).textContent=error.message;}finally{select.disabled=false;}});
-  }catch(error){if(dialog.isConnected)$('[data-federation-grants]',dialog).textContent=error.message;}
+import {contacts} from './client.js';
+
+// Read the local contact directory only. Opening Share never registers a device
+// or connects to a friend's server.
+export async function remoteRecipients(ctx,noteId){
+  const info=await ctx.api('/federation/info');
+  if(!info.enabled)return [];
+  const [people,result]=await Promise.all([
+    contacts(ctx),ctx.api('/federation/grants?note_id='+encodeURIComponent(noteId)),
+  ]);
+  const grants=result.effective_grants||result.grants;
+  return people.filter(person=>person.status==='accepted').map(person=>{
+    const grant=grants.find(item=>item.peer_id===person.peer_id&&item.actor_id===person.actor_id);
+    return {...person,remote:true,key:`remote:${person.peer_id}:${person.actor_id}`,
+      name:person.nickname||person.display_name||person.login||person.actor_id,
+      role:grant?.active&&grant.role!=='none'?grant.role:null,inherited:!!grant?.inherited};
+  });
+}
+
+export function setRemoteRole(ctx,noteId,friend,role){
+  return ctx.api('/federation/grants','POST',{
+    note_id:noteId,peer_id:friend.peer_id,actor_id:friend.actor_id,role,
+  });
 }

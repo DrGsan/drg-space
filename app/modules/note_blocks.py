@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pycrdt import Map, XmlElement, XmlFragment, XmlText
 
 from app.collaboration import MAX_STATE, load_doc, project
+from app.federation.notes import collaborative
 from app.http import Request, Router
-from app.modules.notion import can_manage, page_role, require_role
+from app.modules.notion import require_role
 from app.modules.notes import validate_blocks
-from app.note_locks import lock_status
 from app.share_editing import replace_content
 
 
@@ -32,7 +32,7 @@ class BlockMove(BaseModel):
         return value
 
 
-def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
+def create_note_blocks_router(db, ready, owned, now, fail, publication_update, serialize):
     router = Router()
 
     def identifiers(blocks):
@@ -51,8 +51,8 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                     fail(422, localized_message('linkToSubpageMustPointToTheSame'))
             linked_pages_ok(c, block.get('children', []), uid, scope)
 
-    def document(c, page, imported=None):
-        saved = c.execute('SELECT * FROM collaborative_docs WHERE note_id=?', (page['id'],)).fetchone() if page['space_id'] else None
+    def document(c, page, shared, imported=None):
+        saved = c.execute('SELECT * FROM collaborative_docs WHERE note_id=?', (page['id'],)).fetchone() if shared else None
         if saved:
             doc = load_doc(saved['state'])
             title, body, blocks = project(doc, fail)
@@ -65,7 +65,7 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
         validate_blocks(blocks, fail)
         if blocks is None:
             fail(409, localized_message('firstOpenAndSaveThePageInThe'))
-        if page['space_id'] and not saved:
+        if shared and not saved:
             # A document without an epoch has no old CRDT identities to preserve.
             try:
                 if blocks:
@@ -154,19 +154,6 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                     data.update(note_id=target['id'], title=target['title'])
                     c.execute('UPDATE notifications SET payload=? WHERE id=?', (json.dumps(data, ensure_ascii=False), row['id']))
 
-    def payload(c, page, session):
-        from app.modules.note_assets import asset_payload
-        result = dict(page)
-        result.pop('user_id', None)
-        result.pop('trash_batch', None)
-        result['blocks'] = json.loads(page['blocks'])
-        result.update(asset_payload(c, page))
-        result.update(lock_status(c, page, session, now))
-        record = c.execute('SELECT database_id FROM database_records WHERE note_id=?', (page['id'],)).fetchone()
-        result.update(kind='page', database_id=record[0] if record else None, role=page_role(c, page, session['user_id']), manage=can_manage(c, page, session['user_id']))
-        result['favorite'] = int(bool(c.execute('SELECT 1 FROM note_favorites WHERE note_id=? AND user_id=?', (page['id'], session['user_id'])).fetchone()))
-        return result
-
     @router.post('/api/notes/{nid}/blocks/move')
     async def move_blocks(nid: str, data: BlockMove, request: Request):
         session = ready(request)
@@ -183,8 +170,12 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                     fail(409, localized_message('oneOfThePagesHasBeenModifiedUpdate'))
                 if c.execute('SELECT 1 FROM note_databases WHERE note_id=?', (page['id'],)).fetchone():
                     fail(422, localized_message('blocksCanOnlyBeCopiedBetweenRegularPages'))
-            if source['space_id'] != target['space_id']:
+            if source['space_id'] != target['space_id'] or (not source['space_id'] and source['user_id'] != target['user_id']):
                 fail(422, localized_message('copyBlocksBetweenPagesWithinTheSameWorkspace'))
+            # Personal pages can have live editors, even after the last grant is revoked.
+            shared = collaborative(c, source)
+            if shared != collaborative(c, target):
+                fail(422, localized_message('pagesHaveDifferentAccessRestrictionsCopyingBlocksBetween'))
             from app.note_access import access_index
             index=access_index(c)
             source_scope,source_policy=index.scope(source);target_scope,target_policy=index.scope(target)
@@ -194,8 +185,8 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                 fail(422, localized_message('theContentOfTheDestinationPageHasAlready'))
             if target['blocks'] is None and data.target_blocks is None:
                 fail(422, localized_message('provideTheBlockRepresentationOfTheDestinationPage'))
-            source_blocks, source_doc, source_saved = document(c, source)
-            target_blocks, target_doc, target_saved = document(c, target, data.target_blocks)
+            source_blocks, source_doc, source_saved = document(c, source, shared)
+            target_blocks, target_doc, target_saved = document(c, target, shared, data.target_blocks)
             selected = set(data.block_ids)
             if not selected.issubset(identifiers(source_blocks)):
                 fail(409, localized_message('theSelectedBlockIsNoLongerOnThe'))
@@ -224,13 +215,13 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                 validate_blocks(blocks, fail)
                 linked_pages_ok(c, blocks, session['user_id'], page['space_id'])
             before_states = {source['id']: source_doc.get_state(), target['id']: target_doc.get_state()}
-            if source['space_id']:
+            if shared:
                 move_shared(source_doc, target_doc, selected, source_blocks[0]['id'])
             stamp = now()
             prepared = []
             for page, blocks, doc, saved in ((source, source_blocks, source_doc, source_saved), (target, target_blocks, target_doc, target_saved)):
                 try:
-                    if page['space_id']:
+                    if shared:
                         title, body, canonical = project(doc, fail)
                         if len(doc.get_update()) > MAX_STATE:
                             fail(413, localized_message('theSharedDocumentIsTooLarge'))
@@ -240,18 +231,19 @@ def create_note_blocks_router(db, ready, owned, now, fail, publication_update):
                 except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                     fail(422, localized_message('invalidPageContentCopyingIsCancelled'))
                 # Private documents keep their exact rich JSON; the CRDT supplies only Markdown.
-                stored_blocks = canonical if page['space_id'] else blocks
+                stored_blocks = canonical if shared else blocks
                 prepared.append((page, title, body, stored_blocks, doc, saved, before_states[page['id']]))
             for page, title, body, blocks, doc, saved, before in prepared:
                 snapshot(c, page, stamp)
-                if page['space_id']:
+                if shared:
                     state, update = doc.get_update(), doc.get_update(before)
                     epoch = saved['epoch'] if saved else secrets.token_urlsafe(16)
                     c.execute('INSERT INTO collaborative_docs VALUES(?,?,?,?) ON CONFLICT(note_id) DO UPDATE SET state=excluded.state,updated=excluded.updated', (page['id'], state, epoch, stamp))
                     events.append((page['id'], state, update, epoch, page['version'] + 1, not bool(saved)))
                 c.execute('UPDATE notes SET title=?,body=?,blocks=?,updated=?,version=version+1 WHERE id=?', (title, body, json.dumps(blocks, ensure_ascii=False), stamp, page['id']))
             move_comments(c, source, target, comments, recipients)
-            result = {name: payload(c, owned(c, page['id'], session['user_id']), session) for name, page in (('source', source), ('target', target))}
+            uid = session['user_id']
+            result = {name: serialize(owned(c, page['id'], uid), c, uid, session) for name, page in (('source', source), ('target', target))}
         for event in events:
             await publication_update(*event)
         return result

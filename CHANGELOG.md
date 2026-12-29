@@ -2,6 +2,12 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.9.0] — 2026-12-29 — Sharing notes with friends
+
+- Invite friends from your own server and other servers in one Share menu. External friends display their server name.
+- See which subpages inherit access before sharing. Individual restrictions and published links stay in place.
+- See who shared a page in Shared and retry the connection when a friend’s server is unavailable.
+
 ## [5.8.2] — 2026-12-24 — Upload limits and runtime updates
 
 - The bundled Caddy proxy follows the configured limits for file uploads, file replacement, shared folder uploads and backup restores.
