@@ -90,10 +90,10 @@ coturn and LiveKit serve different purposes. They are not required to run the wo
 
 ## Development and checks
 
-Use Node.js 26 and Python 3.15. Install dependencies into this project's own environment:
+Use Node.js 26 and Python 3.15. Select the patch release in `.python-version` to match Docker and CI. If the interpreter has changed, create a fresh virtual environment and keep the previous one until the checks pass.
 
 ```sh
-python3 -m venv .venv
+python3.15 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock.txt
 npm ci
 npm run build
