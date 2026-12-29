@@ -2,6 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.0-rc.1] — 2026-12-29 — Offline notes on this device
+
+- Turn on Offline notes in Settings to save recent personal text notes in this browser or installed web app. Unlock the encrypted copy with a separate passphrase.
+- Read, edit and create drafts without a connection. Changes sync after reconnection. Compare conflicting versions before deciding which to keep.
+
 ## [5.10.0] — 2026-12-29 — Choose a view on a blank page
 
 - Start a database with a table, board, list, timeline, calendar or gallery. Templates and import are also available on a blank private page.

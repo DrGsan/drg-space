@@ -102,7 +102,8 @@ def validate_blocks(blocks,fail):
 
 
 def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,router=None,*,assistant_admin=None,rate=None):
-    allow_database_conversion=router is None
+    # The vault adapter mounts only its explicit page routes, never offline copies.
+    standard_router=router is None
     router=router or Router()
     def owned(c,nid,uid,include_deleted=False):
         return note_access(c,nid,uid,fail,include_deleted)
@@ -142,7 +143,7 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
             d['role']=page_role(c,n,uid);d['manage']=can_manage(c,n,uid)
             from app.note_locks import lock_status
             if session:d.update(lock_status(c,n,session,now))
-            if single and not catalog and allow_database_conversion:
+            if single and not catalog and standard_router:
                 from app.note_databases import can_convert_to_database
                 d['can_convert_to_database']=can_convert_to_database(c,n,uid)
         return d
@@ -240,22 +241,26 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
         s=ready(request)
         with db() as c:return serialize(owned(c,nid,s['user_id']),c,s['user_id'],s)
 
+    def update_page(c,nid,data,s):
+        n=owned(c,nid,s['user_id']);require_role(c,n,s['user_id'],fail,session=s,now=now);version_ok(n,data.version)
+        from app.note_subpages import reconcile_links
+        reconcile_links(c,n,data.blocks,s,now(),fail)
+        linked_pages_ok(c,data.blocks,s['user_id'],n['space_id'])
+        if c.execute('SELECT 1 FROM note_databases WHERE note_id=?',(nid,)).fetchone():fail(422,localized_message('settingsAndDatabaseEntriesAreModifiedThroughThe'))
+        from app.federation.notes import collaborative
+        if collaborative(c,n):fail(409,localized_message('sharedPagesAreEditedThroughASharedEditor'))
+        snapshot(c,n)
+        # A Markdown-only edit explicitly invalidates the previous rich projection.
+        # With no rich links this transaction only saves page content.
+        if data.blocks is None:c.realtime_room=('note',nid)
+        c.execute('UPDATE notes SET title=?,body=?,blocks=?,updated=?,version=version+1 WHERE id=?',(data.title,data.body,json.dumps(data.blocks) if data.blocks is not None else None,now(),nid))
+
     @router.put('/api/notes/{nid}')
     def save_page(nid:str,data:PageInput,request:Request):
         s=ready(request);validate_blocks(data.blocks,fail)
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');n=owned(c,nid,s['user_id']);require_role(c,n,s['user_id'],fail,session=s,now=now);version_ok(n,data.version)
-            from app.note_subpages import reconcile_links
-            reconcile_links(c,n,data.blocks,s,now(),fail)
-            linked_pages_ok(c,data.blocks,s['user_id'],n['space_id'])
-            if c.execute('SELECT 1 FROM note_databases WHERE note_id=?',(nid,)).fetchone():fail(422,localized_message('settingsAndDatabaseEntriesAreModifiedThroughThe'))
-            from app.federation.notes import collaborative
-            if collaborative(c,n):fail(409,localized_message('sharedPagesAreEditedThroughASharedEditor'))
-            snapshot(c,n)
-            # A Markdown-only edit explicitly invalidates the previous rich projection.
-            # With no rich links this transaction only saves page content.
-            if data.blocks is None:c.realtime_room=('note',nid)
-            c.execute('UPDATE notes SET title=?,body=?,blocks=?,updated=?,version=version+1 WHERE id=?',(data.title,data.body,json.dumps(data.blocks) if data.blocks is not None else None,now(),nid))
+            c.execute('BEGIN IMMEDIATE')
+            update_page(c,nid,data,s)
             return serialize(owned(c,nid,s['user_id']),c,s['user_id'],s)
 
     @router.put('/api/notes/{nid}/document')
@@ -536,6 +541,9 @@ def create_notes_router(db,ready,now,fail,data_dir=None,publication_update=None,
             if changed.rowcount!=1:fail(409,localized_message('thePageHasBeenChangedRefreshTheHistory'))
             return serialize(owned(c,nid,s['user_id']),c,s['user_id'],s)
 
+    if standard_router:
+        from app.modules.offline import register_offline
+        register_offline(router,db,ready,now,fail,rate,insert_page,update_page)
     from app.note_subpages import register_subpages
     register_subpages(router,db,ready,now,fail,owned,serialize,publication_update)
     if assistant_admin is not None:

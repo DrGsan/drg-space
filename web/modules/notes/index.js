@@ -1,3 +1,5 @@
+import {openOffline} from '../../core/offline-settings.js';
+import {vaultStatus} from '../../core/offline-vault.js';
 import {tText,tHtml,locale} from "../../core/i18n.js";
 import {watchNoteCatalog} from './catalog-refresh.js';
 import {readStorage} from '../../core/storage-read.js';
@@ -115,6 +117,15 @@ class NotesWorkspace {
       else $('summary',tools).focus();
       return action();
     };
+    void vaultStatus().then(({exists})=>{
+      if(!exists || this.disposed || !tools.isConnected)return;
+      const link=document.createElement('button');
+      link.type='button';
+      link.id='open-offline-notes';
+      link.textContent=tText('offline:title');
+      link.onclick=tool(async()=>{if(await this.flush())openOffline();});
+      $('.pages-tool-menu',tools).prepend(link);
+    }).catch(()=>{});
     const online=()=>{if(this.state.dirty)this.flush();};
     const leave=()=>this.releaseLease();window.addEventListener('pagehide',leave);this.cleanups.push(()=>window.removeEventListener('pagehide',leave));
     const linked=()=>this.page&&this.revealLinkedBlock();window.addEventListener('hashchange',linked);this.cleanups.push(()=>window.removeEventListener('hashchange',linked));

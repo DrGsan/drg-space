@@ -1,5 +1,13 @@
 # Updating DrG Space
 
+## 5.11.0-rc.1
+
+Update the app, web assets and service worker together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Preserve volumes and encryption keys. No new environment variable, schema migration or Media update is required. Serve the site over HTTPS. Allow the same-origin service worker, content-addressed assets and authenticated `/api/offline/` endpoints. Do not enable proxy caching for private responses.
+
+Offline notes are opt-in per browser storage area under Settings → Offline notes. Use only a personal device. Unlock with a separate passphrase. Keep the site or installed web app open and unlocked to sync. Each eligible page needs a successful online access check at least once every 24 hours. An offline device cannot immediately learn of revocation. Up to 50 recent personal plain-text pages and local drafts share a 10 MiB limit including revisions and pending writes. Shared, locked, secret, nested, formatted, imported or linked content and attachments stay online. Clearing site data, losing the passphrase or browser storage eviction can lose unsent edits.
+
+Before rollback, sign out or storage cleanup, sync outstanding edits and verify the server copies. Export eligible unsent edits with a separate recovery passphrase if needed. Import requires the same account and installation generation and creates reviewable drafts. Device registrations and operation receipts use the existing settings store and are excluded from portable backups. Restoring a backup invalidates old registrations. Do not replay old requests against a restored or older server. Return to the compatible build and original installation to reconcile outstanding operations before switching versions.
+
 ## 5.10.0
 
 Update the app and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep all volumes and encryption keys. No database migration, new environment variable or Media update is required. Existing databases keep their views. Clients that omit the optional initial view keep the previous defaults.

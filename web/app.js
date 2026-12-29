@@ -1,3 +1,6 @@
+import './offline.css';
+import {offline,messageKey} from './core/offline-session.js';
+import {mountOfflineSettings,offerOffline,prepareOfflineLogout,finishOfflineLogout} from './core/offline-settings.js';
 import {showAppUpdate} from './core/app-update.js';
 import {tText,tHtml} from "./core/i18n.js";
 import {accountLanguageChanged,locale,translateSystemText} from './core/i18n.js';
@@ -160,6 +163,7 @@ async function api(path, method = "GET", body, retry = true, extraHeaders = {}, 
     const noRefresh=/^\/(login|setup|register|2fa|refresh|passkeys)(?:[/?]|$)/.test(path);
     if(r.status===401&&retry&&!noRefresh&&csrfCookie()&&await abortable(()=>refreshSession(),{signal}))return api(path,method,body,false,extraHeaders,{...options,signal});
     if(r.headers.get('X-Account-Deletion')==='pending')document.dispatchEvent(new Event('drg-account-locked'));
+    if(r.status===401 && !noRefresh && path!=='/logout' && (state.me || path==='/me'))void offline.block();
     if(!r.ok){const fallback=typeof data.detail==='string'?data.detail:typeof data.detail?.message==='string'?data.detail.message:tText("app:checkTheFormFields"),message=path.includes('/federation/')?federationErrorMessage(data,fallback):fallback;const error=new Error(message);error.status=r.status;error.retryAfter=r.headers.get('Retry-After');error.adminUnlock=r.headers.get('X-Admin-Unlock')==='required';error.data=data;throw error;}
     if(path==='/me'&&data.settings){
       if(acceptAccountLanguage&&accountLanguageChanged(data.settings)){location.reload();return new Promise(()=>{});}
@@ -169,6 +173,7 @@ async function api(path, method = "GET", body, retry = true, extraHeaders = {}, 
     }
     if(path==='/modules'&&data.catalog)data.catalog=data.catalog.map(item=>({...item,title:translateSystemText(item.title),description:translateSystemText(item.description)}));
     if(data.csrf)csrf=data.csrf;
+    if(method!=='GET' && /^\/notes(?:[/?]|$)/.test(path))offline.schedule(1500);
     return data;
   },{signal:options.signal,timeoutMs:options.timeoutMs??(path.startsWith('/chat/')?(binary?120000:30000):0)});
 }
@@ -317,11 +322,22 @@ async function finishEnrollment(result) {
   }
 }
 async function logout() {
+  let cleanup;
+  try {
+    cleanup=await prepareOfflineLogout();
+    if(!cleanup)return;
+  }catch(error){toast(tText('offline:'+messageKey(error)));return;}
   try {
     await api("/logout", "POST");
   } catch (e) {
-    if(e.status!==401){toast(e.message);return;}
+    if(e.status!==401){
+      if(connectionLost(e) && cleanup!==true && confirm(tText('offline:lockAsk'))){
+        await offline.block();location.assign('/offline-notes');return;
+      }
+      toast(e.message);return;
+    }
   }
+  await finishOfflineLogout(cleanup).catch(error=>toast(tText('offline:'+messageKey(error))));
   // The server removed this session's subscriptions by cascade. Unsubscribe the
   // device only after logout succeeds (emergency policy can reject the action).
   workspaceLoad?.controller.abort();
@@ -347,7 +363,12 @@ async function logout() {
 }
 function readWorkspaceAccount(signal) {
   const workspace=location.pathname==='/'||location.pathname.startsWith('/page/');
+  if(workspace)offerWhileLoading(root.querySelector('.loading'));
   return workspace?readStorage(api,'/me',signal,{reconnect:true}):api('/me','GET',undefined,true,{}, {signal,timeoutMs:15000});
+}
+function offerWhileLoading(container){
+  if(!container || location.search || location.hash)return;
+  setTimeout(()=>{if(container.isConnected)void offerOffline(container);},3000);
 }
 function retryOnReconnect(button,error){
   if(!connectionLost(error))return;
@@ -377,11 +398,15 @@ async function readWorkspace(controller) {
   const load=path=>readStorage(api,path,signal,{reconnect:true});
   try {
     if(state.me.account_deletion)return accountWaiting();
+    void offline.bind(state.me.id);
     void pushClient.syncLanguage().catch(()=>{});
     setPeopleNames(state.me.id,state.me.people_names||{});
     rememberPeople([{id:state.me.id,login:state.me.login,...state.me.settings.profile}]);
     if(!root.querySelector('.auth-layout'))setAppearance(state.me.settings.appearance);
-    if(!root.querySelector('.workspace'))mountWorkspaceLoading(root);
+    if(!root.querySelector('.workspace')){
+      mountWorkspaceLoading(root);
+      offerWhileLoading(root.querySelector('.workspace-loading-center'));
+    }
     const modules = await load("/modules");
     signal.throwIfAborted();
     state.moduleCatalog = modules.catalog;
@@ -431,6 +456,7 @@ async function readWorkspace(controller) {
     $('#workspace-error-title').focus();
     $('[data-workspace-retry]').onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{await loadWorkspace();}finally{if(button.isConnected)button.disabled=false;}};
     retryOnReconnect($('[data-workspace-retry]'),e);
+    if(connectionLost(e))void offerOffline($('.workspace-error-actions'));
     $('[data-workspace-chat]')?.addEventListener('click',()=>{state.view='chat';renderWorkspace();});
   }
 }
@@ -715,17 +741,19 @@ function settingsView() {
   const release=state.me.app_release;
   const releaseNotes=release&&release.version===state.me.app_version&&Array.isArray(release.changes)&&release.changes.length?`<div class="app-release" data-app-release><h3>${tHtml("app:whatsNew")}</h3><p class="muted">${esc(release.title)}</p><p class="hint" data-release-date>${esc(new Date(release.date+'T00:00:00Z').toLocaleDateString(locale(),{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}))}</p><ul data-release-changes>${release.changes.map(change=>`<li>${esc(change)}</li>`).join('')}</ul></div>`:'';
   $("#view-content").innerHTML =
-    `<div class="page-heading"><p class="eyebrow">${tHtml("app:asYouPrefer")}</p><h1>${tHtml("app:settings")}<span class="hello-dot">.</span></h1></div><div class="settings-grid"><section class="panel" id="profile-settings"></section><section class="panel" id="notification-settings"></section><section class="panel module-settings"><h2>${tHtml("app:modules")}</h2><p class="muted">${tHtml("app:selectTheSectionsYouUseDataIsSaved")}</p><form id="modules-form"><div id="module-switches"></div><button class="primary" type="submit">${tHtml("app:saveModules")}</button></form><p class="hint">${tHtml("app:thisAppliesToYourAccountPublishedLinksRetain")}</p></section><section class="panel" id="language-settings"></section><section class="panel" id="appearance-settings"></section><section class="panel settings-security"><h2>${tHtml("app:security")}</h2><p class="muted">${tHtml("app:changePasswordEnableDisable2FaActiveSessions")}</p><p class="hint">${tHtml("app:account", {value0:(esc(state.me.login)), value1:(state.me.two_factor ? tText("app:label2faEnabled") : tText("app:label2faDisabled"))})}</p><button class="secondary" id="open-security">${tHtml("app:security")}</button></section><section class="panel settings-personal-data"><h2>${tHtml("app:personalData")}</h2><p class="muted">${tHtml("app:encryptedExportAndImportOfYourNotesReminders")}</p><button class="secondary" id="open-personal-data">${tHtml("app:exportAndImport")}</button></section><section class="panel" id="about-settings"><h2>${tHtml("app:about")}</h2><p>DrG Space</p><p class="muted">${tHtml("app:version")} <strong data-app-version>${esc(state.me.app_version)}</strong> <span data-app-update hidden aria-live="polite"></span></p>${releaseNotes}</section></div>`;
+    `<div class="page-heading"><p class="eyebrow">${tHtml("app:asYouPrefer")}</p><h1>${tHtml("app:settings")}<span class="hello-dot">.</span></h1></div><div class="settings-grid"><section class="panel" id="profile-settings"></section><section class="panel" id="notification-settings"></section><section class="panel module-settings"><h2>${tHtml("app:modules")}</h2><p class="muted">${tHtml("app:selectTheSectionsYouUseDataIsSaved")}</p><form id="modules-form"><div id="module-switches"></div><button class="primary" type="submit">${tHtml("app:saveModules")}</button></form><p class="hint">${tHtml("app:thisAppliesToYourAccountPublishedLinksRetain")}</p></section><section class="panel" id="offline-settings"></section><section class="panel" id="language-settings"></section><section class="panel" id="appearance-settings"></section><section class="panel settings-security"><h2>${tHtml("app:security")}</h2><p class="muted">${tHtml("app:changePasswordEnableDisable2FaActiveSessions")}</p><p class="hint">${tHtml("app:account", {value0:(esc(state.me.login)), value1:(state.me.two_factor ? tText("app:label2faEnabled") : tText("app:label2faDisabled"))})}</p><button class="secondary" id="open-security">${tHtml("app:security")}</button></section><section class="panel settings-personal-data"><h2>${tHtml("app:personalData")}</h2><p class="muted">${tHtml("app:encryptedExportAndImportOfYourNotesReminders")}</p><button class="secondary" id="open-personal-data">${tHtml("app:exportAndImport")}</button></section><section class="panel" id="about-settings"><h2>${tHtml("app:about")}</h2><p>DrG Space</p><p class="muted">${tHtml("app:version")} <strong data-app-version>${esc(state.me.app_version)}</strong> <span data-app-update hidden aria-live="polite"></span></p>${releaseNotes}</section></div>`;
   preferenceSections($('#view-content .settings-grid'),[
     {id:'profile',selector:'#profile-settings',group:tText("app:personal"),title:tText("app:profile"),description:tText("app:yourAccountNameAndAvatar"),icon:'users-round'},
     {id:'notifications',selector:'#notification-settings',group:tText("app:personal"),title:tText("app:notifications"),description:tText("app:soundsEventsAndDeviceNotifications"),icon:'messages-square'},
     {id:'modules',selector:'.module-settings',group:tText("app:personal"),title:tText("app:modules"),description:tText("app:chooseTheSectionsInYourWorkspace"),icon:'list-todo'},
     {id:'language',selector:'#language-settings',group:tText("app:personal"),title:tText("app:language"),description:tText("app:interfaceLanguageAndFormatting"),icon:'settings'},
     {id:'appearance',selector:'#appearance-settings',group:tText("app:personal"),title:tText("app:appearance"),description:tText("app:themeLightAndDarkMode"),icon:'settings'},
+    {id:'offline',selector:'#offline-settings',group:tText('app:personal'),title:tText('offline:title'),description:tText('offline:subtitle'),icon:'notebook-text'},
     {id:'security',selector:'.settings-security',group:tText("app:account2"),title:tText("app:security"),description:tText("app:passwordTwoFactorAuthenticationAndActiveSessions"),icon:'shield-user'},
     {id:'data',selector:'.settings-personal-data',group:tText("app:account2"),title:tText("app:personalData"),description:tText("app:exportAndImportYourData"),icon:'folder-closed'},
     {id:'about',selector:'#about-settings',group:tText("app:app"),title:tText("app:about"),description:`DrG Space ${state.me.app_version}`,icon:'house'},
   ],{userId:state.me.id,scope:'settings'});
+  mountOfflineSettings($('#offline-settings'),state.me.id);
   showAppUpdate($('#about-settings [data-app-update]'),state.me,api);
   sectionHeader($('#view-content'),context());
   if(mobileApp()){
@@ -876,6 +904,7 @@ async function start() {
       `<main class="enroll"><div class="auth-card"><h2>${tHtml("app:failedToConnect")}</h2><p>${esc(e.message)}</p><button id="retry" class="primary">${tHtml("app:retry")}</button></div></main>`;
     $("#retry").onclick = event=>{event.currentTarget.disabled=true;return start();};
     if(location.pathname==='/'||location.pathname.startsWith('/page/'))retryOnReconnect($("#retry"),e);
+    if(connectionLost(e) && !location.search && !location.hash && (location.pathname==='/'||location.pathname.startsWith('/page/')))void offerOffline($('#retry').parentElement);
   }
 }
 async function expenseSharedScreen(){

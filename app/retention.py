@@ -120,6 +120,8 @@ def purge_service_records(c,stamp):
     from app.registration_invites import purge as purge_registration_invites
     from app.import_receipts import purge as purge_import_receipts
     purge_import_receipts(c,stamp)
+    from app.offline_devices import purge as purge_offline_receipts
+    purge_offline_receipts(c, stamp)
     purge_registration_invites(c,stamp)
     c.execute('DELETE FROM throttle WHERE stamp<=?',(stamp-86400,))
     from app.protection import positive_env
