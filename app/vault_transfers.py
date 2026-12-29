@@ -16,6 +16,8 @@ from app.personal_data import NOTE_FILE_LINK, NOTE_ASSET_LINK, ASSET_LINK
 
 
 def register(r, service, Transfer):
+    from app.vault_databases import insert
+
     # Resolve the Pydantic model from this module's globals for Router hints.
     globals()['Transfer'] = Transfer
     db, fail, now = service.db, service.fail, service.now
@@ -84,9 +86,6 @@ def register(r, service, Transfer):
                 writer.abort()
             raise
         return identity
-
-    def insert(c, table, row):
-        c.execute('INSERT INTO '+table+'('+','.join(row)+') VALUES('+','.join('?' for _ in row)+')', tuple(row.values()))
 
     def shares(c, table, column, ids):
         for identity in ids:

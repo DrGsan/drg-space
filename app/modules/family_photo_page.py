@@ -4,7 +4,7 @@ import re
 
 from app.notifications import actors
 from app.reactions import key, serialize
-from .family_photo_events import has_access
+from .family_photo_access import has_access
 
 
 class FamilyPhotoPage:
@@ -27,8 +27,7 @@ class FamilyPhotoPage:
             marks = ','.join('?' for _ in batch)
             for row in c.execute('SELECT id,role,settings FROM users WHERE id IN (' + marks + ')', tuple(batch)):
                 settings = json.loads(row['settings'])
-                if (has_access(settings, row['role'], gid)
-                        and (row['role'] == 'owner' or gid in settings.get('family_photo_access', {}).get('write_groups', []))):
+                if has_access(settings, row['role'], gid, write=True):
                     eligible.add(row['id'])
 
         authors = {uid for item in items if (uid := self.author(item)) is not None}

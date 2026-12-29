@@ -7,7 +7,7 @@ KEY='_family_photo_export_events_v1'
 
 
 def notice_access(c,uid,payload,stamp=None,*,user=None):
-    from .family_photo_events import GROUP_ID
+    from .family_photo_access import GROUP_ID
     return (isinstance(payload.get('export_id'),str) and re.fullmatch(r'[a-f0-9]{32}',payload['export_id'])
         and isinstance(payload.get('family_group_id'),str) and GROUP_ID.fullmatch(payload['family_group_id'])
         and type(payload.get('expires')) is int and payload['expires']>(int(time.time()) if stamp is None else stamp)

@@ -1,27 +1,16 @@
 """Family Telegram messages use the site's durable inbox and Web Push outbox."""
 import json
-import re
 from urllib.parse import urlencode
 from .family_export_events import FamilyExportEvents
+from .family_photo_access import GROUP_ID, has_access
 
 KEY = '_family_photo_events_v1'
-GROUP_ID = re.compile(r'(?:-\d{1,20}|export:[a-f0-9]{8,24})')
 
 
 def read_map(settings):
     value=settings.get('family_photo_reads',{})
     return {gid:mid for gid,mid in value.items() if isinstance(gid,str) and GROUP_ID.fullmatch(gid)
             and type(mid) is int and 0<=mid<=2**53-1} if isinstance(value,dict) else {}
-
-
-def has_access(settings, role, gid, *, require_module=True):
-    if not isinstance(gid, str) or not GROUP_ID.fullmatch(gid):return False
-    access=settings.get('family_photo_access',{})
-    allowed=role=='owner' or (isinstance(access,dict) and access.get('enabled') is True and gid in access.get('groups',[]))
-    if not allowed:return False
-    if not require_module:return True
-    from app.modules.preferences import module_enabled
-    return settings.get('modules',{}).get('family_photos') is True and module_enabled(settings,'chat')
 
 
 def notice_access(c, uid, payload, *, user=None, settings=None):

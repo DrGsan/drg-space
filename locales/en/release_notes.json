@@ -1,4 +1,6 @@
 {
+  "release5_11_2Title": "Consistent lists and family chat permissions",
+  "release5_11_2Change1": "Account, member and team lists use the same page boundaries after filtering. Family chat reactions and sending permissions follow the same group grants.",
   "release5_11_1Title": "Internal maintenance",
   "release5_11_1Change1": "Updated the internal handling of invitations, files, tasks and shared expenses. Existing links, access rules and saved data are unchanged.",
   "release5_11_0Title": "Offline notes on this device",

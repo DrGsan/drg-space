@@ -25,6 +25,19 @@ def dump(value): return json.dumps(value, ensure_ascii=False, separators=(',', '
 def fail(code, key): raise HTTPError(code, localized_message(key))
 
 
+def _required_text(value):
+    value = value.strip()
+    if not value:
+        raise ValueError(localized_message('trackerNameRequired'))
+    return value
+
+
+def _optional_actor(value):
+    if value and not re.fullmatch(USER, value):
+        raise ValueError(localized_message('trackerInvalidMember'))
+    return value
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
@@ -42,11 +55,7 @@ class Project(Strict):
         from app.tracker_avatar import normalize
         return normalize(value)
 
-    @field_validator('name')
-    @classmethod
-    def nonempty(cls, value):
-        if not value.strip(): raise ValueError(localized_message('trackerNameRequired'))
-        return value.strip()
+    nonempty = field_validator('name')(_required_text)
 
 
 class Issue(Strict):
@@ -72,11 +81,7 @@ class Issue(Strict):
         if self.status!='cancelled' and self.cancellation_reason:raise ValueError(localized_message('trackerInvalidIssue'))
         return self
 
-    @field_validator('title')
-    @classmethod
-    def nonempty(cls, value):
-        if not value.strip(): raise ValueError(localized_message('trackerNameRequired'))
-        return value.strip()
+    nonempty = field_validator('title')(_required_text)
 
     @field_validator('due')
     @classmethod
@@ -86,11 +91,7 @@ class Issue(Strict):
             date.fromisoformat(value)
         return value
 
-    @field_validator('assignee_id', 'assignee_peer')
-    @classmethod
-    def valid_actor(cls, value):
-        if value and not re.fullmatch(USER, value): raise ValueError(localized_message('trackerInvalidMember'))
-        return value
+    valid_actor = field_validator('assignee_id', 'assignee_peer')(_optional_actor)
 
     @field_validator('tags')
     @classmethod
@@ -141,11 +142,7 @@ class IssueUpdate(Strict):
 class Comment(Strict):
     body: str = Field(min_length=1, max_length=10000)
 
-    @field_validator('body')
-    @classmethod
-    def nonempty(cls, value):
-        if not value.strip(): raise ValueError(localized_message('trackerNameRequired'))
-        return value.strip()
+    nonempty = field_validator('body')(_required_text)
 
 
 class Member(Strict):
@@ -153,22 +150,14 @@ class Member(Strict):
     peer_id: str = Field(default='', max_length=32)
     role: Literal['viewer', 'editor', 'manager'] = 'editor'
 
-    @field_validator('peer_id')
-    @classmethod
-    def valid_peer(cls, value):
-        if value and not re.fullmatch(USER, value): raise ValueError(localized_message('trackerInvalidMember'))
-        return value
+    valid_peer = field_validator('peer_id')(_optional_actor)
 
 
 class Group(Strict):
     name: str = Field(min_length=1,max_length=100)
     description: str = Field(default='',max_length=100000)
 
-    @field_validator('name')
-    @classmethod
-    def nonempty(cls,value):
-        if not value.strip():raise ValueError(localized_message('trackerNameRequired'))
-        return value.strip()
+    nonempty = field_validator('name')(_required_text)
 
 
 class GroupUpdate(Group):

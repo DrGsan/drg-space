@@ -320,7 +320,8 @@ def create_notifications_router(db,ready,tokens,rate,gate,now,fail,public_url,co
         cleared={row['space_id']:row['chat_cleared'] for row in rooms if row['chat_cleared']>0}
         reads={row['space_id']:row['message_id'] for row in rooms if row['message_id'] is not None}
         for sid,mid in cleared.items():reads[sid]=max(reads.get(sid,0),mid)
-        from app.modules.family_photo_events import read_map,has_access
+        from app.modules.family_photo_events import read_map
+        from app.modules.family_photo_access import has_access
         reads.update({'telegram:'+gid:mid for gid,mid in read_map(view.settings).items() if view.user and has_access(view.settings,view.user['role'],gid)})
         list_invitations={}
         for row in c.execute("SELECT id,kind,payload,read,created FROM notifications WHERE user_id=? "

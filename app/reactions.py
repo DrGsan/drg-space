@@ -17,9 +17,9 @@ def eligible(c,space,uid):
     if space.startswith('telegram:'):
         row=c.execute('SELECT role,settings FROM users WHERE id=?',(uid,)).fetchone()
         if not row:return False
-        from app.modules.family_photo_events import has_access
+        from app.modules.family_photo_access import has_access
         settings=json.loads(row['settings']);gid=space[len('telegram:'):]
-        return has_access(settings,row['role'],gid) and (row['role']=='owner' or gid in settings.get('family_photo_access',{}).get('write_groups',[]))
+        return has_access(settings,row['role'],gid,write=True)
     return bool(c.execute('SELECT 1 FROM space_members WHERE space_id=? AND user_id=?',(space,uid)).fetchone())
 def payload(c,space,mid,stamp):
     value=read(c,space,mid)

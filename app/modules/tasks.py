@@ -420,10 +420,6 @@ def create_tasks_router(db, ready, now, fail):
         if not row: fail(404,localized_message('reminderNotFound'))
         task_list_access(c,row['list_id'],uid,fail)
         return row
-    def checked(model, values):
-        try: return model.model_validate(values)
-        except ValueError as error: fail(422,str(error))
-
     @router.get('/api/task-lists')
     def lists(request: Request):
         session = ready(request)
@@ -454,7 +450,7 @@ def create_tasks_router(db, ready, now, fail):
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); row = task_list_access(c,lid,uid,fail,True)
             if data.version is not None and data.version!=row['version']: fail(409,localized_message('theListHasAlreadyBeenModifiedRefreshThe'))
-            payload = checked(ListPayload,json.loads(row['payload']) | data.model_dump(exclude_unset=True,exclude={'version'}))
+            payload = _checked(ListPayload,json.loads(row['payload']) | data.model_dump(exclude_unset=True,exclude={'version'}),fail)
             c.execute('UPDATE task_lists SET payload=?,updated=?,version=version+1 WHERE id=?',(_dump(payload.model_dump()),now(),lid))
             _prepare(c,uid,now())
             return serialize_list(c,task_list_access(c,lid,uid,fail),uid,now())

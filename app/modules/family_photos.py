@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from app.http import HTTPError, Router, Request, StreamingResponse,Response
 from app.notifications import actor
 from .family_photo_events import FamilyPhotoEvents,read_map
+from .family_photo_access import GROUP_ID, has_access, has_grant
 from .family_photo_messaging import FamilyMessaging
 from .family_photo_reactions import FamilyReactionSync
 
@@ -61,11 +62,12 @@ class ReadReceipt(BaseModel):
 
 
 class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
-    def filter_connection(self,session,connection):
+    @staticmethod
+    def filter_connection(settings,role,connection):
         if not isinstance(connection,dict):return
         target=connection.get('migrated_group_id')
-        if target and not self.allowed(session,target):connection.pop('migrated_group_id',None)
-        if session['role']!='owner':connection.pop('migrated_to',None)
+        if target and not has_grant(settings,role,target):connection.pop('migrated_group_id',None)
+        if role!='owner':connection.pop('migrated_to',None)
 
     def __init__(self, db, ready, owner, fail, check_password, protection, *, admin_access, coordinator=None):
         self.db, self.ready, self.owner, self.fail = db, ready, owner, fail
@@ -147,17 +149,11 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
             return dict(result)
 
     @staticmethod
-    def access(session):
-        value=json.loads(session['settings']).get('family_photo_access',{})
-        return value if isinstance(value,dict) else {}
-
-    def allowed(self, session, gid=None):
-        if session['role']=='owner':return True
-        grant=self.access(session)
-        return grant.get('enabled') is True and (gid is None or gid in grant.get('groups',[]))
+    def allowed(session):
+        return has_grant(json.loads(session['settings']), session['role'])
 
     def module(self, session, settings):
-        if not self.configured() or not self.allowed(session):return None
+        if not self.configured() or not has_grant(settings,session['role']):return None
         status=self.status()
         if not status['available'] and not self.ever_available and 'family_photos' not in settings.get('modules',{}):return None
         return {'id':'family_photos',**SPEC,'available':status['available']}
@@ -172,14 +168,14 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
     def gate(self, request, gid=None, chat=False,source=True):
         s=self.ready(request)
         if not self.configured():self.fail(404,localized_message('theFamilyPhotoServiceIsNotConfigured'))
-        if not self.allowed(s,gid):self.fail(403,localized_message('noAccessToThisFamilyGroup'))
         settings=json.loads(s['settings'])
+        if not has_grant(settings,s['role'],gid):self.fail(403,localized_message('noAccessToThisFamilyGroup'))
         if settings.get('modules',{}).get('family_photos') is not True:
             self.fail(403,localized_message('enableFamilyPhotosInTheSettings'))
         if chat:
             from app.modules.preferences import module_enabled
             if not module_enabled(settings,'chat'):self.fail(403,localized_message('theMessagesSectionIsDisabled'))
-        if gid is not None and not re.fullmatch(r'(?:-\d{1,20}|export:[a-f0-9]{8,24})',gid):self.fail(404,localized_message('groupNotFound'))
+        if gid is not None and not GROUP_ID.fullmatch(gid):self.fail(404,localized_message('groupNotFound'))
         if source and gid is not None and self.status().get('group_management'):
             if not any(group['id']==gid for group in self.fetch('v1/groups')['items']):
                 self.fail(404,localized_message('theGroupIsDisabledOrAwaitingDeletion'))
@@ -288,27 +284,32 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
                     for group in data['items']:group['last_message']=None
             else:
                 data=self.fetch('v1/groups')
-            data['items']=[g for g in data['items'] if self.allowed(s,g['id'])]
+            from app.chat_notifications import mute_until
+            settings=json.loads(s['settings'])
+            role=s['role']
+            data['items']=[g for g in data['items'] if has_grant(settings,role,g['id'])]
             # Older archive versions remain readable during a rolling update.
             counts=self.family_counts(s,data['items']) if all('latest_message_id' in g for g in data['items']) else {}
+            status=self.status()
+            stamp=int(time.time())
             for group in data['items']:
-                self.filter_connection(s,group.get('connection'))
-                if group.get('can_send') and not self.write_allowed(s,group['id']):group['bot_reason']='not_allowed'
-                group['can_send']=bool(self.status().get('bot_messaging') and group.get('can_send') and self.write_allowed(s,group['id']))
+                self.filter_connection(settings,role,group.get('connection'))
+                can_write=group.get('can_send') and has_grant(settings,role,group['id'],write=True)
+                if group.get('can_send') and not can_write:group['bot_reason']='not_allowed'
+                group['can_send']=bool(status.get('bot_messaging') and can_write)
                 group['unread']=counts.get(group['id'],0)
-                from app.chat_notifications import mute_until
-                group['mute_until']=mute_until(json.loads(s['settings']),'telegram:'+group['id'],int(time.time()))
+                group['mute_until']=mute_until(settings,'telegram:'+group['id'],stamp)
                 if group.get('has_avatar'):
                     from urllib.parse import urlencode
                     group['avatar_url']=f'/api/family-photos/groups/{group["id"]}/avatar?'+urlencode({'v':group['avatar_version']})
-            data['status']=self.status()
+            data['status']=status
             return data
 
         @router.get('/api/family-photos/groups/{gid}/sync')
         def sync_progress(gid:str,request:Request):
             s=self.gate(request,gid)
             data=self.fetch(f'v1/groups/{gid}/sync')
-            self.filter_connection(s,data.get('connection'))
+            self.filter_connection(json.loads(s['settings']),s['role'],data.get('connection'))
             if s['role']!='owner':data.pop('cleanup',None)
             return data
 
@@ -320,7 +321,6 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
                 c.execute('BEGIN IMMEDIATE')
                 row=c.execute('SELECT role,settings FROM users WHERE id=?',(s['user_id'],)).fetchone()
                 if not row:self.fail(401,localized_message('sessionUnavailable'))
-                from .family_photo_events import has_access
                 settings=json.loads(row['settings'])
                 if not has_access(settings,row['role'],gid):self.fail(403,localized_message('accessToTheFamilyConversationIsClosed'))
                 reads=read_map(settings)
@@ -436,16 +436,14 @@ class FamilyPhotos(FamilyMessaging,FamilyPhotoEvents,FamilyReactionSync):
             if not self.write_allowed(session,gid):self.fail(403,localized_message('theOwnerHasNotAllowedSendingToThis'))
             self.protection.rate(request,'family-photo-reaction',60,subject=session['user_id'])
             self.fetch(f'v1/groups/{gid}/messages/{mid}')
-            from .family_photo_events import has_access
-            from app.modules.preferences import module_enabled
             from app.reactions import toggle,read
             mirror=self.status().get('bot_reactions')
             with self.db() as c:
                 c.execute('BEGIN IMMEDIATE')
                 current=c.execute('SELECT role,settings FROM users WHERE id=?',(session['user_id'],)).fetchone()
                 settings=json.loads(current['settings']) if current else {}
-                if not current or not has_access(settings,current['role'],gid) or not module_enabled(settings,'chat'):self.fail(403,localized_message('accessToTheConversationIsClosed'))
-                if current['role']!='owner' and gid not in settings.get('family_photo_access',{}).get('write_groups',[]):self.fail(403,localized_message('sendingIsNoLongerAllowed'))
+                if not current or not has_access(settings,current['role'],gid):self.fail(403,localized_message('accessToTheConversationIsClosed'))
+                if not has_grant(settings,current['role'],gid,write=True):self.fail(403,localized_message('sendingIsNoLongerAllowed'))
                 revision=max(time.time_ns()//1000,read(c,'telegram:'+gid,int(mid)).get('revision',0)+1) if mirror else None
                 return {'reactions':toggle(c,'telegram:'+gid,int(mid),session['user_id'],data.emoji,int(time.time()),self.fail,revision=revision),'bot_reaction_sync':{'state':'queued'} if mirror else None}
 

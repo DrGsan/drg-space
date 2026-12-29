@@ -64,6 +64,41 @@ def enable(c):
     assert response.status_code==200,response.text
 
 
+def test_group_catalog_reuses_request_settings_and_status(connected, monkeypatch):
+    from types import SimpleNamespace
+    from app.modules import family_photos
+
+    bridge, _ = connected
+    c, _, _ = owner()
+    enable(c)
+    group_count = 1
+    def catalog(path):
+        assert path == 'v1/groups'
+        return {'items': [{'id': str(-i), 'can_send': True, 'latest_message_id': 0,
+                           'connection': {'migrated_group_id': '-101'}}
+                          for i in range(1, group_count + 1)]}
+
+    calls = []
+    def loads(value):
+        calls.append('settings')
+        return json.loads(value)
+
+    def status():
+        calls.append('status')
+        return {'available': True, 'bot_messaging': True}
+
+    monkeypatch.setattr(bridge, 'fetch', catalog)
+    monkeypatch.setattr(bridge, 'status', status)
+    monkeypatch.setattr(family_photos, 'json', SimpleNamespace(loads=loads, dumps=json.dumps))
+    assert len(c.get('/api/family-photos/groups').json()['items']) == 1
+    first = calls.copy()
+    calls.clear()
+    group_count = 100
+    items = c.get('/api/family-photos/groups').json()['items']
+    assert len(items) == 100 and all(item['can_send'] for item in items)
+    assert calls == first and calls.count('status') == 1
+
+
 def test_room_catalog_previews_require_chat_and_keep_group_grants(connected, monkeypatch):
     bridge,_=connected
     c,_,_=owner();guest,_=member(c);uid=guest.get('/api/me').json()['id']

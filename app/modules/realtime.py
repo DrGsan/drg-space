@@ -333,7 +333,7 @@ def create_realtime_router(db,guards,tokens,protection,gate,now,fail,public_url,
             row=c.execute('SELECT role,settings FROM users WHERE id=?',(uid,)).fetchone()
             settings=json.loads(row['settings'])
             if family:
-                from app.modules.family_photo_events import has_access
+                from app.modules.family_photo_access import has_access
                 if not has_access(settings,row['role'],sid[9:]):fail(403,localized_message('accessToTheFamilyConversationIsClosed'))
             else:space_access(c,sid,uid,fail)
             previous=settings.get(KEY,{})

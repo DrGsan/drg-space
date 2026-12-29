@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel,ConfigDict,Field,StrictInt
 from app.http import Request,StreamingResponse,Query
 from app.storage import blocking
+from .family_photo_access import chat_enabled, has_grant, send_groups
 
 
 class TelegramEdit(BaseModel):
@@ -20,15 +21,15 @@ class TelegramEdit(BaseModel):
 
 
 class FamilyMessaging:
-    def write_allowed(self,session,gid):
-        return self.allowed(session,gid) and (session['role']=='owner' or gid in self.access(session).get('write_groups',[]))
+    @staticmethod
+    def write_allowed(session,gid):
+        return has_grant(json.loads(session['settings']), session['role'], gid, write=True)
 
     def sync_send_permissions(self):
         with self.permission_sync_lock:
             self._sync_send_permissions()
 
     def _sync_send_permissions(self):
-        from app.modules.preferences import module_enabled
         from app.account_lifecycle import pending
         actors={}
         with self.db() as c:
@@ -36,11 +37,9 @@ class FamilyMessaging:
             revision=time.time_ns()
             for row in c.execute('SELECT id,role,settings FROM users'):
                 settings=json.loads(row['settings'])
-                if settings.get('modules',{}).get('family_photos') is not True or not module_enabled(settings,'chat') or pending(c,row['id']):continue
-                access=settings.get('family_photo_access',{})
-                if row['role']=='owner':actors[row['id']]=['*']
-                elif isinstance(access,dict) and access.get('enabled') is True:
-                    actors[row['id']]=sorted(set(access.get('write_groups',[]))&set(access.get('groups',[])))
+                if not chat_enabled(settings) or pending(c,row['id']):continue
+                groups=send_groups(settings,row['role'])
+                if groups is not None:actors[row['id']]=groups
         stamp=time.monotonic()
         confirmed=self.permission_confirmed
         # The archive expires grants after 120 seconds. Refresh before that,

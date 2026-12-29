@@ -1,5 +1,6 @@
 import {tText,tHtml,locale} from "./i18n.js";
 import {$,esc} from './ui.js';
+import {catalogPage} from './catalog-page.js';
 import './catalog.css';
 
 // Keep disclosure forms mounted while filtering so unsaved access edits survive.
@@ -16,11 +17,12 @@ export function catalog(container,{items,search,label,filters=[],view={}}){
   function render(){
     const q=$('input',toolbar).value.trim().toLocaleLowerCase(locale()),filter=$('select',toolbar)?.value;
     const visible=items.filter(item=>search(item).toLocaleLowerCase(locale()).includes(q)&&(!filter||item.dataset.catalogFilter===filter));
-    page=Math.min(page,Math.max(0,Math.ceil(visible.length/10)-1));const start=page*10;
+    const current=catalogPage(visible,page);
+    page=current.page;
     Object.assign(view,{query:$('input',toolbar).value,filter:filter||'',page});
-    const shown=new Set(visible.slice(start,start+10));items.forEach(item=>item.hidden=!shown.has(item));
-    $('[role=status]',footer).textContent=visible.length?tText("common:of", {value0:(start+1), value1:(Math.min(start+10,visible.length)), value2:(visible.length)}):tText("common:noResults");
-    buttons[0].disabled=page===0;buttons[1].disabled=start+10>=visible.length;
+    const shown=new Set(current.items);items.forEach(item=>item.hidden=!shown.has(item));
+    $('[role=status]',footer).textContent=visible.length?tText("common:of", {value0:current.start+1, value1:current.end, value2:visible.length}):tText("common:noResults");
+    buttons[0].disabled=!current.hasPrevious;buttons[1].disabled=!current.hasNext;
   }
   $('input',toolbar).oninput=()=>{page=0;render();};
   if($('select',toolbar))$('select',toolbar).onchange=()=>{page=0;render();};
