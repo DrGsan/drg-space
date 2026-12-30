@@ -8,7 +8,7 @@ const engine = {chromium, firefox, webkit}[process.env.DRG_BROWSER_ENGINE || 'ch
 const {offline} = JSON.parse(await readFile('app/static/asset-manifest.json', 'utf8'));
 const path = '/assets/' + offline.name;
 const packageBody = await readFile('app/static' + path);
-const worker = await readFile('app/static/push-sw.js');
+let worker = await readFile('app/static/push-sw.js');
 const module = await readFile('web/core/offline-shell.js');
 const packageRequests = [];
 let status = 200, corrupt = false;
@@ -61,6 +61,21 @@ try {
   assert.equal(packageRequests.length, 2, 'verified package reused');
   assert.ok(packageRequests.every(headers => !headers.cookie && !headers.authorization && !headers.referer));
   assert.deepEqual(await entries(), [origin + path]);
+  // A new worker must prune obsolete packages even with multiple clients.
+  const second = await context.newPage();
+  await second.goto('/');
+  await page.evaluate(async () => {
+    window.previousWorker = (await navigator.serviceWorker.ready).active;
+    const cache = await caches.open('drg-offline-shell-v1');
+    await cache.put('/assets/offline-previous.html', new Response('previous'));
+  });
+  worker = Buffer.concat([worker, Buffer.from('\n// worker update')]);
+  await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated'
+    && navigator.serviceWorker.controller !== window.previousWorker, null, {timeout: 10000});
+  assert.deepEqual(await entries(), [origin + path], 'obsolete packages pruned after claiming clients');
+  assert.deepEqual(await (await second.goto('/offline-notes')).body(), packageBody);
+  await second.close();
   for (status of [200, 401, 403, 423, 503]) {
     const reply = await page.goto('/page/abc_123');
     assert.equal(reply.status(), status);

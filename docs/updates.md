@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.11.6
+
+Rebuild the server and web assets together with the existing Compose project, overlays, keys and volumes. Follow the [database readiness check](../INSTALL.md#4-start-and-check-the-services) after Compose reports a healthy container. No database or Media migration is required. After the new service worker takes control, it keeps the current offline editor package and removes older versions. Leave site data intact to preserve unsent edits.
+
 ## 5.11.5
 
 Rebuild the server and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overrides, environment, keys and volumes. No database migration, configuration change or Media update is required. If the connection breaks during a write, check the saved data before repeating the action.

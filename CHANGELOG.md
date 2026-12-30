@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.6] — 2026-12-30 — Offline editor updates
+
+- After an update, Space removes older offline editor packages even when several tabs are open. Saved notes and pending changes stay on the device.
+
 ## [5.11.5] — 2026-12-30 — Recovery after a connection loss
 
 - Space retries interrupted page loads and reconnects chats and notifications when updates stop arriving.

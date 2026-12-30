@@ -39,8 +39,10 @@ async function upgradeShell() {
 }
 async function pruneShell(activeWindow) {
   if (!await caches.has(shellCache)) return;
-  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
-  if (windows.some(client => client.id !== activeWindow)) return;
+  if (activeWindow) {
+    const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    if (windows.some(client => client.id !== activeWindow)) return;
+  }
   const cache = await caches.open(shellCache);
   if (!await cache.match(shellURL())) return;
   for (const key of await cache.keys()) {
@@ -48,9 +50,12 @@ async function pruneShell(activeWindow) {
   }
 }
 self.addEventListener('install', event => event.waitUntil(upgradeShell().then(() => self.skipWaiting())));
-self.addEventListener('activate', event => event.waitUntil(Promise.all([
-  self.clients.claim(), pruneShell().catch(() => {}),
-])));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  // Existing editors are self-contained. Once this worker controls all tabs,
+  // subsequent navigations use its verified shell, even in older tabs.
+  await self.clients.claim();
+  await pruneShell().catch(() => {});
+})()));
 
 let shellChange = Promise.resolve();
 function changeShell(event) {

@@ -1,4 +1,6 @@
 {
+  "release5_11_6Title": "Offline editor updates",
+  "release5_11_6Change1": "After an update, Space removes older offline editor packages even when several tabs are open. Saved notes and pending changes stay on the device.",
   "release5_11_5Title": "Recovery after a connection loss",
   "release5_11_5Change1": "Space retries interrupted page loads and reconnects chats and notifications when updates stop arriving.",
   "release5_11_5Change2": "Initial setup waits briefly for scheduled maintenance. If the database connection breaks, Space reports a temporary outage.",

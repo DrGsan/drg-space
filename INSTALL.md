@@ -95,9 +95,12 @@ The examples use the Linux and macOS path separator `:`. For Windows Compose use
 ```sh
 bash setup.bash start
 bash setup.bash status
+docker compose --env-file .env exec -T app python - < scripts/wait-ready.py
 ```
 
-The first command builds the application, starts the selected services and waits for health checks. The first build can take several minutes. Expect `app` to be `healthy` and its published port to match your choice. Bundled PostgreSQL should also be `healthy`. For a failed start, inspect recent application logs locally.
+The first command builds the application, starts the selected services and waits for health checks. The first build can take several minutes. Expect `app` to be `healthy` and its published port to match your choice. Bundled PostgreSQL should also be `healthy`. The last command checks database readiness inside the container, regardless of the published port.
+
+Compose waits for the app's `/api/health` liveness check. A healthy process may still return HTTP 503 from `/api/ready` while the database is busy or storage maintenance is running. The [readiness probe](scripts/wait-ready.py) retries HTTP 503 and connection errors for up to 60 seconds. Proceed when it reports a successful database read. If it exits with an error, inspect the application and database logs before retrying the probe. Do not rerun an update solely because the probe timed out.
 
 ```sh
 docker compose logs --tail=50 app
@@ -116,7 +119,7 @@ If the browser reports `403 Origin rejected`, compare its address bar with `PUBL
 
 | Command | Effect |
 | --- | --- |
-| `bash setup.bash start` | Builds and starts the selected services, applies changed settings and waits for readiness checks. |
+| `bash setup.bash start` | Builds and starts the selected services, applies changed settings and waits for container health checks. |
 | `bash setup.bash status` | Shows services, including stopped containers, health and published ports. |
 | `bash setup.bash stop` | Stops the selected services while retaining containers and volumes. |
 | `bash setup.bash restart` | Restarts existing containers with their current settings. Use `start` after editing `.env`. |
@@ -129,6 +132,7 @@ Before upgrading, read [Updates](docs/updates.md) for version-specific steps and
 git pull --ff-only
 bash setup.bash update
 bash setup.bash status
+docker compose --env-file .env exec -T app python - < scripts/wait-ready.py
 ```
 
 ## Existing installations
@@ -176,6 +180,7 @@ With explicit Compose options, keep the same project and all selected files on e
 ```sh
 docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml config --quiet
 docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml up -d --build --wait
+docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml exec -T app python - < scripts/wait-ready.py
 docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml port app 8000
 ```
 
@@ -183,6 +188,7 @@ Expect `127.0.0.1:8010`. For an **already built image with running dependencies*
 
 ```sh
 docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml up -d --no-build --no-deps --wait app
+docker compose -p drg-space -f compose.yaml -f compose.postgres.yaml -f compose.override.yaml exec -T app python - < scripts/wait-ready.py
 ```
 
 For SQLite omit `-f compose.postgres.yaml`. Insert any other required files, such as `-f compose.production.yaml`, before `-f compose.override.yaml` on every command. With the helper, save this same order in `COMPOSE_FILE` as shown under [Existing installations](#existing-installations).
