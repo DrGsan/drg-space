@@ -13,7 +13,7 @@ import {driveShell,driveStorage,driveRow,driveAccessUntil,driveSharingBadges,fil
 import {inboxController} from '../notifications/index.js';
 import {fromFileList,fromDirectory,folderPlacement,uploadFolder} from './folder-upload.js';
 import {confirmPlacement,placementChanged,placementHeaders,reviewInsertion} from './placement.js';
-import {$,esc,date,formBind,bytes} from '../../core/ui.js';
+import {$,esc,date,bytes} from '../../core/ui.js';
 import {mountVault,vaultController,moveIntoVault} from '../security/vault.js';
 export {bytes};
 export async function mountFiles(host,ctx){

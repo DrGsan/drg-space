@@ -85,7 +85,7 @@ def fixtures(root, *, client_auth=False):
 def build_context(context):
     # Explicit allowlist: never send the repository root, .env, data, .git,
     # untracked tokens, fixtures, or user files to the Docker builder.
-    paths = ['requirements.lock.txt', 'scripts/federation-smoke.py',
+    paths = ['requirements.lock.txt', 'requirements-test.lock.txt', 'scripts/federation-smoke.py',
              'scripts/federation/docker_node.py', 'tests/test_federation_protocol.py',
              'tests/test_federation_probe.py']
     paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / 'app/federation').glob('*.py'))]

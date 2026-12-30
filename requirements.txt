@@ -1,17 +1,17 @@
 Flask>=3.1.3,<4
+Werkzeug>=3.1.9,<4
 flask-sock>=0.7.0,<1
+simple-websocket>=1.1.0,<2
 gunicorn>=27.0.0,<28
 a2wsgi>=1.10.10,<2
 pydantic>=2.14.1,<3
 python-dotenv>=1.2.4,<2
-websockets>=17.2,<18
 argon2-cffi>=25.1.0,<26
 pyotp>=2.10.0,<3
 cryptography>=51.0.1,<52
 httpx>=0.28.1,<1
 icalendar>=7.3.0,<8
 certifi>=2026.10.23
-pytest>=9.1.1,<10
 PyJWT>=2.15.1,<3
 defusedxml>=0.7.1,<1
 Pillow>=13.0.0,<14
@@ -25,8 +25,10 @@ sqlglot>=30.22,<31
 sqlcipher3>=0.6.5,<1
 
 boto3>=1.43.112,<2
+botocore>=1.43.112,<2
 zipstream-ng>=1.9.3,<2
 pywebpush>=2.5.0,<3
+py-vapid>=1.9.4,<2
 
 webauthn>=3.0.1,<4
 pyasn1>=0.6.5,<0.7

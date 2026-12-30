@@ -25,6 +25,9 @@
     "marked": "^18.1.1",
     "mermaid": "12.2.0",
     "prosemirror-highlight": "0.15.3",
+    "prosemirror-history": "1.5.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.42.6",
     "qrcode": "^1.5.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -37,7 +40,7 @@
     "@babel/parser": "^8.0.8",
     "@playwright/test": "^1.64.0",
     "esbuild": "^0.28.2",
-    "parse5": "8.0.1"
+    "playwright": "1.64.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true

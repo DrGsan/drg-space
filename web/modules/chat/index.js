@@ -20,7 +20,7 @@ import {callsController} from './calls.js';
 import {callDate,callLabel,callDuration} from './call-format.js';
 import {previewFile} from './uploads.js';
 import {personName,personAvatar,personPresence,personLabel,personSearch} from '../../core/people.js';
-import {$,esc,date,formBind} from '../../core/ui.js';
+import {$,esc,formBind} from '../../core/ui.js';
 import {connectRoom} from '../../core/realtime.js';
 import {inboxController} from '../notifications/index.js';
 import {chatIcon} from './icons.js';

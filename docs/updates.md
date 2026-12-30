@@ -1,5 +1,9 @@
 # Updating DrG Space
 
+## 5.11.4
+
+Rebuild the application with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep the existing volumes and encryption keys. No migrations or settings changes are required. For a fresh Python installation use `requirements.lock.txt`. Developers running the tests also need `requirements-test.lock.txt` as shown in the README.
+
 ## 5.11.3
 
 Update the application and web assets together with `docker compose up -d --build --no-deps --wait app` using the existing Compose project, overlays and environment file. Keep the existing volumes and encryption keys. No schema migration, settings changes, Media upgrade or user action is required.

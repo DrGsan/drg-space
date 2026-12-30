@@ -94,7 +94,7 @@ Use Node.js 26 and Python 3.15. Select the patch release in `.python-version` to
 
 ```sh
 python3.15 -m venv .venv
-.venv/bin/python -m pip install -r requirements.lock.txt
+.venv/bin/python -m pip install -r requirements.lock.txt -r requirements-test.lock.txt
 npm ci
 npm run build
 .venv/bin/python -m pytest -q

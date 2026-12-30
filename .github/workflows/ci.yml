@@ -31,7 +31,7 @@ jobs:
           python-version-file: .python-version
       - run: python -m venv .venv
       - run: .venv/bin/python -m pip install --upgrade pip==26.3
-      - run: .venv/bin/pip install -r requirements.lock.txt
+      - run: .venv/bin/pip install -r requirements.lock.txt -r requirements-test.lock.txt
       - run: .venv/bin/python -m pytest -q --durations=20 tests/test_storage_encryption.py tests/test_admin.py tests/test_personal_data.py tests/test_next_features.py
   test:
     # Opt in after the account's free minutes are available. Missing/false
@@ -81,7 +81,7 @@ jobs:
         if: matrix.engine == 'postgres' && matrix.encryption == 'true'
       - run: python -m venv .venv
       - run: .venv/bin/python -m pip install --upgrade pip==26.3
-      - run: .venv/bin/pip install -r requirements.lock.txt
+      - run: .venv/bin/pip install -r requirements.lock.txt -r requirements-test.lock.txt
       - run: npm ci
         if: matrix.engine == 'postgres' && matrix.encryption == 'true'
       - run: npm run build
@@ -192,7 +192,7 @@ jobs:
           python-version-file: .python-version
       - run: python -m venv .venv
       - run: .venv/bin/python -m pip install --upgrade pip==26.3
-      - run: .venv/bin/pip install -r requirements.lock.txt
+      - run: .venv/bin/pip install -r requirements.lock.txt -r requirements-test.lock.txt
       - run: docker build --tag "$DRG_DOCKER_TEST_IMAGE" .
       - run: .venv/bin/python tests/docker_social_smoke.py
       - uses: actions/upload-artifact@v7.0.2

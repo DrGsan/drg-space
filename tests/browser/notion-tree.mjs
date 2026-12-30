@@ -1,6 +1,5 @@
 import {chromium,webkit,expect} from '@playwright/test';
 import {spawn} from 'node:child_process';
-import {touchSequence} from './touch-gesture.mjs';
 import {mkdtemp,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {createHmac} from 'node:crypto';

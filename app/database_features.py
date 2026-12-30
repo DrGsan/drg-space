@@ -49,7 +49,6 @@ def validate_properties(properties,fail):
     for pid in mapping:walk(pid)
 
 def configure_links(c,n,properties,old_properties,uid,session,now,fail,*,scope=None):
-    from app.modules.notion import require_role
     by_id={p['id']:p for p in properties};old_by_id={p['id']:p for p in old_properties}
     for old in old_properties:
         if old.get('inverse_id') and (old['id'] not in by_id or by_id[old['id']].get('database_id')!=old.get('database_id') or not by_id[old['id']].get('two_way',False)):
@@ -114,7 +113,6 @@ def validate_links(c,n,properties,values,uid,fail,*,scope=None,old=None):
             if not row or row[0]!=expected or target['space_id']!=n['space_id']:fail(422,localized_message('theLinkMustPointToARecordIn'))
 
 def synchronize(c,rid,properties,old,new,uid,session,now,fail,*,scope=None):
-    from app.modules.notion import require_role
     for p in properties:
         if p['type']!='relation' or not p.get('inverse_id'):continue
         was=set(old.get(p['id']) or []);current=set(new.get(p['id']) or [])
@@ -131,7 +129,6 @@ def synchronize(c,rid,properties,old,new,uid,session,now,fail,*,scope=None):
             c.execute('UPDATE database_records SET properties=?,version=version+1 WHERE note_id=?',(json.dumps(values),target_id));c.execute('UPDATE notes SET updated=? WHERE id=?',(now(),target_id))
 
 def dependencies(c,n,properties,views,uid,session,now,fail,*,scope=None):
-    from app.modules.notion import require_role
     records={r['note_id']:dict(r) for r in c.execute('SELECT r.* FROM database_records r JOIN notes n ON n.id=r.note_id WHERE database_id=? AND n.deleted IS NULL',(n['id'],))}
     if scope:records={rid:row for rid,row in records.items() if scope.allowed(rid)}
     values={key:json.loads(r['properties']) for key,r in records.items()}

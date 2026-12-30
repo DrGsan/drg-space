@@ -2,6 +2,10 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.4] — 2026-12-30 — Smaller server image
+
+- The server image no longer includes Python tools used only for testing. Existing installations need no configuration changes.
+
 ## [5.11.3] — 2026-12-29 — Reminder loading
 
 - Load reminder lists and their items with fewer database queries. The home screen also reuses reminders retrieved during startup.

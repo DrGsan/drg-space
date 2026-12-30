@@ -1,4 +1,4 @@
-import {locale,tHtml,tText} from '../../core/i18n.js';
+import {locale,tHtml} from '../../core/i18n.js';
 import {$,date,esc} from '../../core/ui.js';
 import {icon} from './icons.js';
 

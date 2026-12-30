@@ -11,7 +11,7 @@ import {mountFamilyPhotoAccess} from './family-photos.js';
 import {mountAdminSecurity} from './security.js';
 import {mountNotesAssistant} from './notes-assistant.js';
 import './workspace.css';
-import { $,esc,date,formBind,bytes } from '../../core/ui.js';
+import { $,esc,formBind,bytes } from '../../core/ui.js';
 import { csrfCookie,refreshSession } from '../../core/auth.js';
 const encoded=value=>btoa(String.fromCharCode(...new TextEncoder().encode(value)));
 async function transfer(path,body,extra={},retry=true){

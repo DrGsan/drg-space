@@ -13,7 +13,6 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -25,13 +24,14 @@ spec.loader.exec_module(recipe)
 
 
 def context(root):
-    paths = ['requirements.lock.txt', 'VERSION', 'CHANGELOG.md', 'tests/fixtures/federation-upgrade.py', 'scripts/federation-smoke.py',
+    paths = ['requirements.lock.txt', 'requirements-test.lock.txt', 'VERSION', 'CHANGELOG.md', 'tests/fixtures/federation-upgrade.py', 'scripts/federation-smoke.py',
              'scripts/federation/prototype_node.py', 'scripts/federation/prototype_client.py',
              'scripts/federation/call_media_bridge.py',
              'scripts/federation/prototype_gateway.py',
              'scripts/federation/database_scenario.py',
              'tests/fixtures/animated.gif']
     paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / 'app').rglob('*.py'))]
+    paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / 'locales').rglob('*.json'))]
     paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / 'app/static').rglob('*')) if path.is_file()]
     paths += [str(path.relative_to(ROOT)) for path in sorted((ROOT / 'tests').glob('*.py'))]
     for relative in paths:

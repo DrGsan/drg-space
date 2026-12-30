@@ -1,5 +1,5 @@
 import {tText,tHtml} from '../../core/i18n.js';
-import {$,esc} from '../../core/ui.js';
+import {$} from '../../core/ui.js';
 import {modal} from '../../core/modal.js';
 import './photos.css';
 const base=(event,token)=>token?'/api/shared-expenses/'+encodeURIComponent(token):'/api/expenses/'+event.id;

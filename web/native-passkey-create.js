@@ -1,4 +1,4 @@
-import {translateStaticPage,locale} from './core/i18n.js';
+import {translateStaticPage} from './core/i18n.js';
 import {mountPublicLanguage} from './modules/localization/index.js';
 translateStaticPage();mountPublicLanguage(document.querySelector('main'));
 import {tText} from "./core/i18n.js";

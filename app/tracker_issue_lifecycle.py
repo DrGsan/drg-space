@@ -186,7 +186,6 @@ def clear_project(c, pid):
 
 
 def _purge_branch(c, project, iid, stamp):
-    from app import tracker
     from app.tracker_lifecycle import associated_files
     from app.file_trash import purge_file_rows
     ids = tree(c, project['id'], iid)
