@@ -1,4 +1,7 @@
 {
+  "release5_11_5Title": "Recovery after a connection loss",
+  "release5_11_5Change1": "Space retries interrupted page loads and reconnects chats and notifications when updates stop arriving.",
+  "release5_11_5Change2": "Initial setup waits briefly for scheduled maintenance. If the database connection breaks, Space reports a temporary outage.",
   "release5_11_4Title": "Smaller server image",
   "release5_11_4Change1": "The server image no longer includes Python tools used only for testing. Existing installations need no configuration changes.",
   "release5_11_3Title": "Reminder loading",

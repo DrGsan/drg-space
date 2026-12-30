@@ -203,6 +203,32 @@ def test_failed_multipart_api_upload_aborts_without_db_or_quota_changes(monkeypa
         assert [event[0] for event in client.events[-3:]] == ['complete', 'abort', 'delete']
 
 
+def test_s3_outage_does_not_change_files_or_quota_and_recovers(monkeypatch):
+    c, _, _ = owner()
+    enable(c, 'files')
+    uid = c.get('/api/me').json()['id']
+    client = MultipartS3()
+    redirect_file_store(monkeypatch, client)
+    url = '/api/files/upload'
+    saved = c.post(url, params={'name': 'original.bin'}, content=b'original').json()
+    path = '/api/files/' + saved['id'] + '/content'
+    before = account_state(uid)
+    with monkeypatch.context() as outage:
+        for operation in ('get_object', 'put_object', 'delete_object'):
+            outage.setattr(client, operation, lambda **kw: client.failure('Unavailable'))
+        for response in (c.get(path), c.post(url, params={'name': 'new.bin'}, content=b'new')):
+            assert response.status_code == 503
+            assert response.json()['code'] == 'fileStorageTemporarilyUnavailable'
+            assert response.headers['Retry-After'] == '5'
+        assert account_state(uid) == before
+    assert c.get(path).content == b'original'
+    new = c.post(url, params={'name': 'new.bin'}, content=b'new')
+    assert new.status_code == 200 and len(client.objects) == 2
+    assert c.get('/api/files/' + new.json()['id'] + '/content').content == b'new'
+    after = account_state(uid)
+    assert after[0] == before[0] + 1 and after[1] == after[2]
+
+
 def test_quota_rejection_deletes_finalized_multipart_object(monkeypatch, large_body):
     c, _, _ = owner()
     enable(c, 'files')

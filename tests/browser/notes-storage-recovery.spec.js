@@ -141,3 +141,47 @@ test('a busy catalog keeps its editor, bounds retries and merges recovered rows 
   expect((await newDocument).status()).toBe(200);
   await expect(editor).toContainText(added.body);
 });
+
+for (const standalone of [false, true]) {
+  test(`an interrupted catalog body recovers once in ${standalone ? 'Web App' : 'web'}`, async ({page}) => {
+    const {user, note} = await setupNotes(page);
+    if (standalone) await page.setViewportSize({width: 390, height: 844});
+    await page.addInitScript(({standalone, id}) => {
+      Object.defineProperty(navigator, 'standalone', {value: standalone});
+      if (standalone) sessionStorage.setItem('drg-mobile-view:' + id, 'notes');
+      const original = window.fetch;
+      window.catalogReads = [];
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (!response.ok || response.url !== location.origin + '/api/notes') return response;
+        const {method, headers} = args[1];
+        window.catalogReads.push([method, new Headers(headers).get('X-DrG-Client')]);
+        if (window.catalogReads.length > 1) return response;
+        // Headers arrived, but the network failed before the JSON body completed.
+        return new Response(new ReadableStream({
+          pull(controller) { controller.error(new TypeError('Connection lost')); },
+        }), {status: response.status, headers: response.headers});
+      };
+    }, {standalone, id: user.id});
+    let documents = 0;
+    page.on('request', request => { if (request.isNavigationRequest()) documents++; });
+    await page.goto(standalone ? '/' : '/page/' + note.id);
+    await expect(row(page, note)).toBeVisible({timeout: 5000});
+    await expect(row(page, note)).toHaveCount(1);
+    const read = ['GET', standalone ? 'web-app' : 'web'];
+    expect(await page.evaluate(() => window.catalogReads)).toEqual([read, read]);
+    expect(documents).toBe(1);
+  });
+}
+
+test('a malformed catalog response does not trigger a network retry', async ({page}) => {
+  const {note} = await setupNotes(page);
+  let reads = 0;
+  await page.route('**/api/notes', route => {
+    reads++;
+    return route.fulfill({status: 200, contentType: 'application/json', body: 'invalid'});
+  });
+  await page.goto('/page/' + note.id);
+  await expect(page.locator('.workspace-error-message')).toBeVisible();
+  expect(reads).toBe(1);
+});

@@ -25,7 +25,8 @@ export const test=base.extend({
       for(let attempt=0;attempt<300;attempt++){
         if(spawnError)throw spawnError;
         if(!running())throw new Error(logs||'Browser fixture stopped before startup.');
-        try {ready=(await fetch(origin+'/api/health',{signal:AbortSignal.timeout(500)})).ok;}catch{}
+        // Startup maintenance can still hold the storage lock after the HTTP listener is live.
+        try {ready=(await fetch(origin+'/api/ready',{signal:AbortSignal.timeout(500)})).ok;}catch{}
         if(ready)break;
         await new Promise(resolve=>setTimeout(resolve,100));
       }

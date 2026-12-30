@@ -232,7 +232,10 @@ class StorageGate:
 
 
 class StorageMiddleware:
-    POLLS_WAITING_FOR_MAINTENANCE = {
+    WAIT_FOR_MAINTENANCE = {
+        # A first setup may race the startup sweep. Wait before dispatching
+        # the request so the client never has to replay the write.
+        ('POST', '/api/setup'),
         ('GET', '/api/presence'), ('POST', '/api/presence'),
         ('GET', '/api/calls/current'), ('GET', '/api/calls/config'),
         ('GET', '/api/notes'),
@@ -248,8 +251,8 @@ class StorageMiddleware:
         try:
             return self.gate.acquire_shared()
         except StorageBusy:
-            poll = (getattr(request, 'method', ''), request.url.path)
-            if poll not in self.POLLS_WAITING_FOR_MAINTENANCE or not self._poll_waiters.acquire(blocking=False):
+            route = (getattr(request, 'method', ''), request.url.path)
+            if route not in self.WAIT_FOR_MAINTENANCE or not self._poll_waiters.acquire(blocking=False):
                 raise
         try:
             return await self.gate.acquire_for_poll(self.MAINTENANCE_WAIT)

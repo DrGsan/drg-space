@@ -187,7 +187,7 @@ async function run(engine) {
   try {
     await expect.poll(async () => {
       if (server.exitCode !== null) throw Error(log);
-      return fetch(origin + '/api/health').then(r => r.ok, () => false);
+      return fetch(origin + '/api/ready').then(r => r.ok, () => false);
     }, {timeout: 30000}).toBe(true);
     await check(engine, origin);
   } finally { server.kill('SIGTERM'); await stopped; }

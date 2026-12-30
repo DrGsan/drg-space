@@ -171,7 +171,7 @@ let output='',browser;server.stderr.on('data',data=>output=(output+data).slice(-
 try{
   let ready=false;
   for(let i=0;i<100;i++){
-    try{if((await fetch(origin+'/api/health')).ok){ready=true;break;}}catch{}
+    try{if((await fetch(origin+'/api/ready')).ok){ready=true;break;}}catch{}
     if(server.exitCode!==null)throw Error(output);
     await new Promise(resolve=>setTimeout(resolve,100));
   }

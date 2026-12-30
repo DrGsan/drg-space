@@ -147,6 +147,7 @@ const modes = {
   authenticated: tText("app:signedInUsers"),
   users: tText("app:selectedUsernames"),
 };
+const connectionError=()=>Object.assign(new Error(tText("app:unableToConnectToTheServerPleaseCheck")),{networkFailure:true});
 async function api(path, method = "GET", body, retry = true, extraHeaders = {}, options = {}) {
   const binary=body instanceof Blob;
   const serialized=body === undefined ? undefined : binary ? body : JSON.stringify(body);
@@ -155,8 +156,10 @@ async function api(path, method = "GET", body, retry = true, extraHeaders = {}, 
       method,credentials:'same-origin',signal,
       headers:{'Content-Type':binary?'application/octet-stream':'application/json','X-CSRF-Token':csrfCookie()||csrf,'X-DrG-Language':locale(),'Accept-Language':locale(),'X-Time-Zone':Intl.DateTimeFormat().resolvedOptions().timeZone,'X-DrG-Client':navigator.standalone===true||window.matchMedia?.('(display-mode: standalone)').matches?'web-app':'web','X-DrG-Platform':/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1?'iPadOS':'',...extraHeaders},
       body:serialized,keepalive:path==='/dashboard/layout'&&method==='PUT'&&new TextEncoder().encode(serialized).length<60000,
-    }).catch(error=>{if(error.name==='TypeError')throw Object.assign(new Error(tText("app:unableToConnectToTheServerPleaseCheck")),{networkFailure:true});throw error;});
-    let data;try{data=await r.json();}catch{
+    }).catch(error=>{if(error.name==='TypeError')throw connectionError();throw error;});
+    let data;try{data=await r.json();}catch(error){
+      // A GET may lose its stream after the headers arrived. Keep HTTP errors and malformed JSON distinct.
+      if(method==='GET'&&r.ok&&error?.name==='TypeError'&&!signal.aborted)throw connectionError();
       data={detail:tText("app:theServerIsTemporarilyUnavailablePleaseTryAgain")};
       if(r.ok)throw Object.assign(new Error(data.detail),{status:502});
     }

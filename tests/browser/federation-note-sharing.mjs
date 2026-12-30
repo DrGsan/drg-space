@@ -63,7 +63,7 @@ function server(root, name, port, tls, peer) {
     async ready() {
       for (let i = 0; i < 150; i++) {
         if (failed || child.exitCode !== null) throw failed || Error(logs);
-        if (await fetch(origin + '/api/health', {signal: AbortSignal.timeout(700)}).then(r => r.ok, () => false)) return;
+        if (await fetch(origin + '/api/ready', {signal: AbortSignal.timeout(700)}).then(r => r.ok, () => false)) return;
         await delay(100);
       }
       throw Error('Disposable server failed to start. ' + logs);

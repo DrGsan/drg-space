@@ -1,7 +1,8 @@
 import { csrfCookie } from './auth.js';
 // Same-origin cookie authentication; secrets never appear in socket URLs.
 export function connectRoom(path, ctx, options = {}) {
-  const {readyType, timeoutMs}=options;
+  // A dropped transport can stay OPEN without delivering a close event.
+  const {readyType, timeoutMs=15000}=options;
   let socket, request, timer, ping, handshake;
   let disposed=false, attempt=0, accepted=false, connected=false, handshakeFailed=false, lastMessageAt=0;
   const clientId=options.clientId ?? Math.floor(Math.random()*2**32);
@@ -31,15 +32,14 @@ export function connectRoom(path, ctx, options = {}) {
     request=controller;
     try {
       // Rotates an expired JWT before each reconnect.
-      if(timeoutMs)await ctx.api('/me','GET',undefined,true,{}, {signal,timeoutMs});
-      else await ctx.api('/me');
+      await ctx.api('/me','GET',undefined,true,{}, {signal,timeoutMs});
       if(signal.aborted)return;
       if(options.validate)await options.validate({handshakeFailed,signal,timeoutMs});
       if(signal.aborted)return;
       request=null;
       const current=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/live/${path}`);
       socket=current;
-      if(timeoutMs)handshake=setTimeout(()=>reconnect(delay()),timeoutMs);
+      handshake=setTimeout(()=>reconnect(delay()),timeoutMs);
       current.onopen=()=>{
         if(current!==socket)return;
         try{current.send(JSON.stringify({...options.state?.(),type:'auth',csrf:csrfCookie(),client_id:clientId}));}
@@ -56,7 +56,7 @@ export function connectRoom(path, ctx, options = {}) {
             clearTimeout(handshake);
             options.onStatus?.('online');
             ping=setInterval(()=>{
-              if(timeoutMs&&Date.now()-lastMessageAt>(options.pingInterval??20000)+timeoutMs){
+              if(Date.now()-lastMessageAt>(options.pingInterval??20000)+timeoutMs){
                 reconnect(delay());
                 return;
               }
@@ -81,8 +81,9 @@ export function connectRoom(path, ctx, options = {}) {
         options.onError?.({message:e.message,status:e.status});
         return;
       }
-      reconnect(timeoutMs?delay():5000);
-      if(e.status&&!timeoutMs)options.onError?.({message:e.message,status:e.status});
+      // Preserve the existing HTTP retry cadence and chat error reporting.
+      reconnect(options.timeoutMs?delay():5000);
+      if(e.status&&!options.timeoutMs)options.onError?.({message:e.message,status:e.status});
     }
   };
   function send(value){

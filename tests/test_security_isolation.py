@@ -6,9 +6,26 @@ import subprocess
 import pyotp
 import pytest
 
+from app.database import DatabaseUnavailable
 from app.http import Request, WebSocketDisconnect
 from app.security_monitor import MODE_KEY
 from tests.test_security import owner, member, client, note, share, reset, m
+
+
+def test_mode_lookup_outage_blocks_setup_before_dispatch(monkeypatch):
+    def offline(*args, **kwargs):
+        raise DatabaseUnavailable('private database name')
+
+    with client() as http:
+        with monkeypatch.context() as outage:
+            outage.setattr(m.security_monitor, 'get_mode', offline)
+            response = http.get('/api/status')
+            assert response.status_code == 503
+            assert response.headers['Retry-After'] == '5'
+            assert 'private database name' not in response.text
+            assert response.json().get('code') != 'storage_busy'
+            assert http.post('/api/setup', json={}).status_code == 503
+        assert http.get('/api/status').json()['configured'] is False
 
 
 def mode(admin, secret, monkeypatch, value, duration=0):

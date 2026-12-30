@@ -33,7 +33,7 @@ DB = DATA / 'site.sqlite3'
 ph = PasswordHasher()
 cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(APP_SECRET.encode()).digest()))
 from app.modules.social import create_social_router, publication_access
-from app.database import Database
+from app.database import Database, DatabaseUnavailable
 from app.data_crypto import DataCipher, StorageError
 from app.file_store import FileStorageUnavailable
 data_cipher = DataCipher.from_env()
@@ -73,7 +73,7 @@ async def lifespan(app):
                 if lease:
                     try:
                         if not initialized:
-                            async with storage_gate.try_exclusive() as available:
+                            async with storage_gate.try_scheduled_maintenance() as available:
                                 if available:
                                     await jobs(temp_jobs())
                                     initialized=True
@@ -176,6 +176,9 @@ app = Application(__name__, lifespan=lifespan)
 
 @app.exception_handler(StorageError)
 async def storage_error(request,error):
+    if isinstance(error, DatabaseUnavailable):
+        return JSONResponse({'detail': localized_message('temporarilyUnavailable')},
+                            status_code=503, headers={'Retry-After':'5'})
     if isinstance(error, FileStorageUnavailable):
         return JSONResponse({'detail': localized_message('fileStorageTemporarilyUnavailable')},
                             status_code=503, headers={'Retry-After':'5','X-DrG-Error-Code':'fileStorageTemporarilyUnavailable'})
@@ -231,6 +234,8 @@ async def security(request: Request, call_next):
     except HTTPError as error:
         response = (JSONResponse({'detail': error.detail}, status_code=error.status_code, headers=error.headers)
                     if request.url.path.startswith('/api/') else security_policy.unavailable(error))
+    except DatabaseUnavailable as error:
+        response = await storage_error(request, error)
     except StorageError:
         from app.storage_unavailable import document_navigation,unavailable
         if storage_gate.exclusive_pending and document_navigation(request):

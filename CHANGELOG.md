@@ -2,6 +2,11 @@
 
 User-facing release history. Preview changes are consolidated into their stable release. Versions before 1.0.0 are retrospective development milestones, not claims of separately published releases. Historical behavior may differ from the current version; use the current installation and upgrade guides.
 
+## [5.11.5] — 2026-12-30 — Recovery after a connection loss
+
+- Space retries interrupted page loads and reconnects chats and notifications when updates stop arriving.
+- Initial setup waits briefly for scheduled maintenance. If the database connection breaks, Space reports a temporary outage.
+
 ## [5.11.4] — 2026-12-30 — Smaller server image
 
 - The server image no longer includes Python tools used only for testing. Existing installations need no configuration changes.

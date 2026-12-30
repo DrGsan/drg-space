@@ -23,6 +23,10 @@ from app.federation.schema import FEDERATED_MESSAGES_SCHEMA
 from app.schema import SCHEMA
 
 
+class DatabaseUnavailable(StorageError):
+    """The database pool could not provide or keep a working connection."""
+
+
 # SQLCipher memory-security hooks are process-wide. Serialize encrypted SQLite
 # connection lifetimes so opening/keying and closing never race across threads.
 _SQLCIPHER_CONNECTIONS = threading.RLock()
@@ -396,7 +400,7 @@ class Database:
             from psycopg_pool import PoolTimeout,PoolClosed,TooManyRequests
             try:raw=pool.getconn(timeout=10)
             except (PoolTimeout,PoolClosed,TooManyRequests):
-                raise StorageError('PostgreSQL connections are busy or unavailable. Retry later.') from None
+                raise DatabaseUnavailable('PostgreSQL connections are busy or unavailable. Retry later.') from None
             try:yield raw
             finally:pool.putconn(raw)
 
@@ -494,9 +498,15 @@ class Database:
                     notify_transaction(connection)
                 barrier=self.redis_cache.write_barrier() if connection.realtime_dirty else nullcontext()
                 with barrier:raw.commit()
-            except BaseException:
+            except BaseException as error:
                 try:raw.rollback()
                 except Exception:raw.close()
+                if self.kind=='postgres' and raw.broken:
+                    import psycopg
+                    if isinstance(error, psycopg.OperationalError):
+                        # The server may have committed before the connection
+                        # broke. Report unavailability without replaying writes.
+                        raise DatabaseUnavailable('PostgreSQL connection interrupted.') from error
                 raise
 
     def initialize(self, create=True, *, upgrade_federated_messages=False):

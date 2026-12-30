@@ -8,7 +8,7 @@ from psycopg.pq import TransactionStatus
 from psycopg_pool import PoolTimeout, TooManyRequests
 
 from app.data_crypto import DataCipher
-from app.database import Database
+from app.database import Database, DatabaseUnavailable
 
 
 @pytest.fixture
@@ -80,3 +80,24 @@ def test_failure_callback_leaves_active_and_closed_pools_alone(database, monkeyp
     backend.close_pool()
     pool.reconnect_failed()
     check.assert_not_called()
+
+
+def test_interrupted_commit_is_never_replayed(database):
+    backend, _, connections = database
+    raw = connections[0]
+    raw.broken = True
+    raw.commit.side_effect = psycopg.errors.AdminShutdown("interrupted")
+    raw.commit.reset_mock()
+    with pytest.raises(DatabaseUnavailable):
+        with backend.connection():
+            pass
+    raw.commit.assert_called_once_with()
+    raw.rollback.assert_called_once_with()
+
+
+def test_operational_error_on_healthy_connection_is_not_an_outage(database):
+    backend, _, connections = database
+    connections[0].broken = False
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        with backend.connection():
+            raise psycopg.errors.QueryCanceled("cancelled")
